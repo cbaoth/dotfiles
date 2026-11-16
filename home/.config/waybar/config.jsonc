@@ -81,14 +81,14 @@
     // Thresholds -> CSS classes (#cpu.warning etc.): colour only once a value
     // is worth noticing, see the colour scheme notes in style.css.
     "cpu": {
-        "format": "󰻠 {usage}%",
+        "format": " {usage}%",
         "tooltip": true,
         "interval": 5,
         "states": { "warning": 80, "critical": 95 }
     },
 
     "memory": {
-        "format": "󰍛 {}%",
+        "format": "󰘚 {}%",
         "tooltip-format": "RAM {used:0.1f} / {total:0.1f} GiB\nSwap {swapUsed:0.1f} / {swapTotal:0.1f} GiB",
         "interval": 10,
         "states": { "notice": 70, "warning": 80, "critical": 90 }
