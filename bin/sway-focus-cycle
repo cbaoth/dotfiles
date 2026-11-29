@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Rotate keyboard focus through the windows of the focused sway workspace.
+#
+# Sway's own `focus <direction>` cannot do this: at the workspace edge
+# focus_wrapping wraps inside the innermost container instead of starting over,
+# and it never crosses between the tiling and the floating layer.
+#
+# Order: tiled windows in tree order (left to right / top to bottom, tabs in tab
+# order), then floating windows by container id, i.e. creation order. Sway's own
+# floating list is not used for ordering because raising a window can reorder it.
+#
+# Pools:
+#   default  every window of the workspace, tiled and floating
+#   --local  focused window floating: all floating windows of the workspace
+#            focused window tiled: all windows of the nearest tabbed/stacked
+#            ancestor; without such an ancestor the window is its own tile and
+#            nothing happens
+
+# -e: exit on error  -u: unset vars are errors  -o pipefail: propagate pipe failures
+set -euo pipefail
+
+p_err() { printf '\033[31mERROR\033[0m: %s\n' "$*" >&2; }
+
+usage() {
+  cat <<USAGE
+Usage: ${0##*/} next|prev [--local]
+
+Rotate focus through the windows of the focused workspace (wraps around).
+
+  next      focus the following window
+  prev      focus the preceding window
+  --local   stay in the floating layer, or in the current tabbed/stacked
+            container
+  -h        show this help
+USAGE
+}
+
+# jq: print the con_id to focus, or nothing if there is nowhere to go
+# shellcheck disable=SC2016  # jq variables, not shell expansions
+declare -r JQ_TARGET='
+  def leaves:
+    if (.nodes | length) + (.floating_nodes | length) == 0
+    then select(.type == "con" or .type == "floating_con")
+    else (.nodes[], .floating_nodes[]) | leaves
+    end;
+  def floating_leaves: .floating_nodes | sort_by(.id) | map(leaves);
+  def has_focus: any(recurse(.nodes[], .floating_nodes[]); .focused);
+  # nodes from here down to the focused one
+  def focus_path:
+    if .focused then [.]
+    else [.] + (first((.nodes[], .floating_nodes[]) | select(has_focus))
+                | focus_path)
+    end;
+  # a focused parent container (mod+a): follow its focus history to a window
+  def descend:
+    . as $p
+    | if (.[-1].focus | length) == 0 then .
+      else .[-1].focus[0] as $id
+        | $p + [first(.[-1] | (.nodes[], .floating_nodes[]) | select(.id == $id))]
+        | descend
+      end;
+
+  first(recurse(.nodes[]) | select(.type == "workspace" and has_focus))
+  | . as $ws
+  | (focus_path | descend) as $path
+  | $path[-1].id as $cur
+  | (if $local != "1" then [$ws.nodes[] | leaves] + ($ws | floating_leaves)
+     elif ($path[1].type == "floating_con") then $ws | floating_leaves
+     else
+       [$path[:-1][] | select(.layout == "tabbed" or .layout == "stacked")]
+       | if length == 0 then [] else [.[-1] | leaves] end
+     end
+     | map(.id)) as $pool
+  | ($pool | index($cur)) as $i
+  | select($i != null and ($pool | length) > 1)
+  | $pool[($i + $step + ($pool | length)) % ($pool | length)]
+'
+
+main() {
+  local step="" local_only=0
+  while (($#)); do
+    case "$1" in
+      next) step=1 ;;
+      prev) step=-1 ;;
+      --local) local_only=1 ;;
+      -h | --help) usage; return 0 ;;
+      *) p_err "unknown argument: $1"; usage >&2; return 2 ;;
+    esac
+    shift
+  done
+  [[ -n "${step}" ]] || { usage >&2; return 2; }
+
+  local target
+  target=$(swaymsg -t get_tree \
+    | jq -r --argjson step "${step}" --arg local "${local_only}" "${JQ_TARGET}")
+  [[ -n "${target}" ]] || return 0
+  swaymsg "[con_id=${target}] focus" > /dev/null
+}
+
+main "$@"
