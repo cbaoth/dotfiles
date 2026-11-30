@@ -1,0 +1,13 @@
+# Apt packages for motoko only (on top of base + desktop).
+# Installed by: setup/modules/00-apt-base.sh (file name = host-$(hostname -s))
+
+# OBS Studio: screen/window capture, replay buffer, NVENC encoding (motoko has
+# the Nvidia GPU). No wrapper or .desktop override needed: Wayland is selected
+# by QT_QPA_PLATFORM, exported to the launcher environment in
+# home/.config/sway/config.d/90-launch-apps.conf. Without it OBS runs under
+# XWayland and offers no screen/window capture source.
+obs-studio
+
+# Focusrite Scarlett mixer/routing GUI (48 V phantom power, input routing,
+# direct monitoring) via the in-kernel scarlett2 driver. Ubuntu's own build.
+alsa-scarlett-gui
