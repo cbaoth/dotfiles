@@ -1,0 +1,139 @@
+#!/usr/bin/python3
+"""Black backdrop behind a floating game window on sway, without ever taking focus.
+
+Usage: sway-backdrop --match REGEX
+
+Covers the wallpaper and desktop widgets (conky) around a game that floats at a
+smaller size than the output (e.g. a 16:9 window on an ultrawide), see
+bin/poe-trade-toggle --layout.
+
+A layer-shell surface on the "bottom" layer, not a window: windows draw above
+it, waybar (top layer) too, and it never takes keyboard focus. That is the
+point. A plain black window would be focused by focus_follows_mouse when the
+pointer crosses it, and every focus change away from the game makes it drop to
+its background frame rate and makes overlays like Awakened PoE Trade close.
+
+Layer surfaces belong to the output, not to a workspace, so the backdrop is
+only shown while the focused workspace holds a window whose X11 class or
+app_id matches REGEX, and hidden otherwise. It exits on its own once no such
+window is left.
+
+Desktop widgets on the same layer that start after the backdrop (conky after
+resume) end up above it; toggling the layout again fixes that.
+
+Runs on the system python3, not uv: PyGObject and the GtkLayerShell typelib
+come from apt (python3-gi, gir1.2-gtklayershell-0.1, setup/packages/desktop.list).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import GLib, Gtk, GtkLayerShell
+
+
+def sway_tree() -> dict:
+    out = subprocess.run(["swaymsg", "-t", "get_tree", "-r"], check=True, capture_output=True, text=True).stdout
+    return json.loads(out)
+
+
+def iter_nodes(node: dict):
+    yield node
+    for child in node.get("nodes", []) + node.get("floating_nodes", []):
+        yield from iter_nodes(child)
+
+
+def matches(node: dict, pattern: re.Pattern[str]) -> bool:
+    ident = node.get("app_id") or (node.get("window_properties") or {}).get("class") or ""
+    return node.get("pid") is not None and bool(pattern.search(ident))
+
+
+def game_state(pattern: re.Pattern[str]) -> tuple[bool, bool]:
+    """Return (a matching window exists, it is on the focused workspace)."""
+    exists = on_focused = False
+    for ws in (n for n in iter_nodes(sway_tree()) if n.get("type") == "workspace"):
+        if any(matches(n, pattern) for n in iter_nodes(ws)):
+            exists = True
+            # A workspace is focused if it or any node below it has the focus.
+            if any(n.get("focused") for n in iter_nodes(ws)):
+                on_focused = True
+    return exists, on_focused
+
+
+class Backdrop:
+    def __init__(self, pattern: re.Pattern[str]) -> None:
+        self.pattern = pattern
+        self.win = Gtk.Window()
+        GtkLayerShell.init_for_window(self.win)
+        GtkLayerShell.set_namespace(self.win, "sway-backdrop")
+        GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.BOTTOM)
+        for edge in (
+            GtkLayerShell.Edge.TOP,
+            GtkLayerShell.Edge.BOTTOM,
+            GtkLayerShell.Edge.LEFT,
+            GtkLayerShell.Edge.RIGHT,
+        ):
+            GtkLayerShell.set_anchor(self.win, edge, True)
+        GtkLayerShell.set_exclusive_zone(self.win, -1)  # whole output, ignore waybar's zone
+        GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
+        self.win.set_app_paintable(True)
+        self.win.connect("draw", self.on_draw)
+        self.events = subprocess.Popen(
+            ["swaymsg", "-r", "-t", "subscribe", "-m", '["workspace","window"]'],  # -r: one line per event
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        assert self.events.stdout is not None
+        GLib.io_add_watch(self.events.stdout, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, self.on_event)
+        self.update()
+
+    @staticmethod
+    def on_draw(_widget: Gtk.Widget, cr) -> bool:
+        cr.set_source_rgb(0, 0, 0)
+        cr.paint()
+        return True
+
+    def on_event(self, source, condition) -> bool:
+        if condition & GLib.IO_HUP:
+            Gtk.main_quit()
+            return False
+        source.readline()  # the event itself does not matter, the tree does
+        self.update()
+        return True
+
+    def update(self) -> None:
+        exists, on_focused = game_state(self.pattern)
+        if not exists:
+            Gtk.main_quit()
+        elif on_focused:
+            self.win.show_all()
+        else:
+            self.win.hide()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--match", required=True, help="regex for the game's X11 class or app_id")
+    args = parser.parse_args()
+    pattern = re.compile(args.match, re.IGNORECASE)
+    if not game_state(pattern)[0]:
+        print(f"sway-backdrop: no window matches {args.match!r}", file=sys.stderr)
+        return 1
+    backdrop = Backdrop(pattern)
+    try:
+        Gtk.main()
+    finally:
+        backdrop.events.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

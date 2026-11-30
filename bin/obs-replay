@@ -19,7 +19,14 @@ Usage:
   obs-replay save [MINUTES]   save the buffer, keep the last MINUTES (default 3)
   obs-replay start            start the buffer; launch OBS with it if not running
   obs-replay stop             stop the buffer
+  obs-replay fit              make capture sources cover the canvas (after a profile/canvas change)
   obs-replay status           print whether OBS and the buffer are running
+
+Fit: profiles carry the canvas size, but the scene collection (and with it each
+source's bounds) is shared, and OBS scales the bounds proportionally when the
+canvas changes, so after switching between a 2.4:1 and a 16:9 profile the game
+no longer fills the picture. `fit` sets every capture source in the current
+scene to "Cover" the whole canvas, centred, cropped to it.
 
 Requires, in OBS:
   * Tools > WebSocket Server Settings: server enabled, authentication on
@@ -188,6 +195,44 @@ def cmd_start() -> None:
     notify("Replay buffer started")
 
 
+def fit_sources(client: obsws.ReqClient) -> list[str]:
+    """Make every capture source in the current scene cover the canvas; return their names."""
+    video = client.get_video_settings()
+    scene = client.get_current_program_scene().scene_name
+    fitted = []
+    for item in client.get_scene_item_list(scene).scene_items:
+        if "capture" not in (item.get("inputKind") or ""):
+            continue
+        client.set_scene_item_transform(
+            scene,
+            item["sceneItemId"],
+            {
+                "boundsType": "OBS_BOUNDS_SCALE_OUTER",
+                "boundsWidth": float(video.base_width),
+                "boundsHeight": float(video.base_height),
+                "boundsAlignment": 0,  # centre
+                "alignment": 5,  # top left
+                "positionX": 0.0,
+                "positionY": 0.0,
+                "cropToBounds": True,
+            },
+        )
+        fitted.append(item["sourceName"])
+    return fitted
+
+
+def cmd_fit() -> None:
+    client = connect()
+    if client is None:
+        raise ReplayError("OBS is not running")
+    fitted = fit_sources(client)
+    video = client.get_video_settings()
+    if fitted:
+        notify(f"Fitted to {video.base_width}x{video.base_height}", ", ".join(fitted))
+    else:
+        notify("Nothing to fit", "No capture source in the current scene")
+
+
 def cmd_stop() -> None:
     client = connect()
     if client is None or not buffer_active(client):
@@ -220,6 +265,8 @@ def main(argv: list[str]) -> int:
             cmd_start()
         elif cmd == "stop" and not args:
             cmd_stop()
+        elif cmd == "fit" and not args:
+            cmd_fit()
         elif cmd == "status" and not args:
             cmd_status()
         else:

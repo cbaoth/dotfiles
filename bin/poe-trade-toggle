@@ -22,10 +22,22 @@
 #   game windowed    --press-->  OFF: resume the bridge, stop the overlay if
 #                                     running, game sway-fullscreen.
 #   no game window   --press-->  start/stop the overlay (and bridge) only.
+#   game floating    --press-->  16:9 layout (see --layout): start/stop the
+#                                     overlay only, the game keeps its size.
+#
+# --layout ($hyper+Shift+g) switches between the ultrawide states above and a
+# 16:9 layout: the game floats at the largest 16:9 size below waybar (1570 px
+# high -> 2792x1570), centred. Fewer pixels to render (quieter GPU), and 16:9
+# recordings without bars. bin/sway-backdrop draws black behind it to hide
+# wallpaper and conky at the sides: a layer surface, not a window, so it never
+# takes focus (with focus_follows_mouse a window would, and every focus loss
+# drops the game to its background fps and closes the overlay). It shows only
+# on the game's workspace and exits with the game. Pressing --layout again restores the
+# ultrawide state (tiled if the overlay runs, else fullscreen). PoE must be in
+# "Windowed" mode for that: it then renders at whatever size the window has.
 #
 # Waybar is intentionally left visible in trade mode (switch desktops, use the
 # overlay's browser result page); fullscreen covers it during gameplay anyway.
-# Keep PoE in-game as "Windowed Fullscreen" so the windowed state fills cleanly.
 #
 # APT's output (its main-process log) goes to LOG_FILE; the previous run's log
 # is kept as LOG_FILE.1.
@@ -49,6 +61,9 @@ declare -r TOGGLE_LOG="${XDG_STATE_HOME:-${HOME}/.local/state}/poe-trade-toggle.
 # So trade mode pauses it; the marker file remembers that we did.
 declare -r BRIDGE_UNIT="xwayland-clipboard-bridge.service"
 declare -r BRIDGE_PAUSED="${XDG_STATE_HOME:-${HOME}/.local/state}/poe-trade-toggle.bridge-paused"
+# Black layer surface behind the floating 16:9 game (bin/sway-backdrop).
+# Matched by its argv, which this script's own argv never contains.
+declare -r BACKDROP_PAT='sway-backdrop --match \^steam_app_238960\$'
 
 notify() {  # best-effort desktop confirmation of the keypress, also logged
   notify-send -a 'PoE Trade' -t 2500 "$1" "${2:-}" >/dev/null 2>&1 || true
@@ -68,11 +83,71 @@ log_decision() {
 
 overlay_running() { pgrep -f "${APT_PAT}" >/dev/null 2>&1; }
 
-# Print the game window's fullscreen_mode (0 or 1), nothing if it has none.
-game_fullscreen_mode() {
+# Print the game window's layout: full, tiled or float; nothing if no window.
+game_layout() {
   swaymsg -t get_tree -r 2>/dev/null \
     | jq -r '[.. | objects | select((.window_properties?.class // "") | test("^steam_app_238960$"; "i"))]
-             | first | .fullscreen_mode // empty' 2>/dev/null || true
+             | first // empty
+             | if .type == "floating_con" then "float"
+               elif .fullscreen_mode == 0 then "tiled" else "full" end' 2>/dev/null || true
+}
+
+# Print "WIDTH HEIGHT" of the usable area (below waybar) of the game's workspace.
+game_workspace_size() {
+  swaymsg -t get_tree -r 2>/dev/null \
+    | jq -r '[.. | objects | select(.type? == "workspace")
+               | select([.. | objects | select((.window_properties?.class // "") | test("^steam_app_238960$"; "i"))]
+                        | length > 0)]
+             | first // empty | "\(.rect.width) \(.rect.height)"' 2>/dev/null || true
+}
+
+focus_game() { swaymsg "[class=\"${POE_CLASS}\"] focus" >/dev/null 2>&1 || true; }
+
+backdrop_running() { pgrep -f -- "${BACKDROP_PAT}" >/dev/null 2>&1; }
+
+start_backdrop() {
+  backdrop_running && return 0
+  setsid --fork sway-backdrop --match '^steam_app_238960$' </dev/null >/dev/null 2>&1
+}
+
+stop_backdrop() { pkill -f -- "${BACKDROP_PAT}" 2>/dev/null || true; }
+
+layout_16x9() {
+  local size width height
+  size="$(game_workspace_size)"
+  if [[ -z "${size}" ]]; then
+    notify '⚠️ PoE 16:9 failed' 'Could not read the workspace size'
+    return 1
+  fi
+  read -r width height <<<"${size}"
+  width=$(( (height * 16 + 8) / 9 ))   # rounded
+  width=$(( width + width % 2 ))       # even, for video encoders
+  start_backdrop
+  swaymsg "[class=\"${POE_CLASS}\"] fullscreen disable, floating enable, border none, \
+resize set ${width} ${height}, move position center, focus" >/dev/null 2>&1 || true
+  notify '🖥️ PoE layout 16:9' "${width}x${height}, floating · backdrop on"
+}
+
+layout_wide() {
+  stop_backdrop
+  swaymsg "[class=\"${POE_CLASS}\"] floating disable, border none" >/dev/null 2>&1 || true
+  if overlay_running; then
+    notify '🖥️ PoE layout ultrawide' 'Tiled (overlay running)'
+  else
+    swaymsg "[class=\"${POE_CLASS}\"] fullscreen enable" >/dev/null 2>&1 || true
+    notify '🖥️ PoE layout ultrawide' 'Fullscreen'
+  fi
+}
+
+toggle_layout() {
+  local layout
+  layout="$(game_layout)"
+  log_decision "layout press: game layout='${layout}' (empty = no game window)"
+  case "${layout}" in
+    float) layout_wide ;;
+    '') notify '⚠️ PoE layout' 'No game window found' ;;
+    *) layout_16x9 ;;
+  esac
 }
 
 pause_bridge() {
@@ -133,12 +208,25 @@ trade_mode_off() {
 }
 
 main() {
-  local fs_mode running=no
-  fs_mode="$(game_fullscreen_mode)"
+  case "${1:-}" in
+    --layout) toggle_layout; return ;;
+    '') ;;
+    *) printf 'usage: poe-trade-toggle [--layout]\n' >&2; return 2 ;;
+  esac
+  local layout running=no
+  layout="$(game_layout)"
   overlay_running && running=yes
-  log_decision "press: game fullscreen_mode='${fs_mode}' (empty = no game window), overlay running=${running}"
-  case "${fs_mode}" in
-    0) trade_mode_off ;;
+  log_decision "press: game layout='${layout}' (empty = no game window), overlay running=${running}"
+  case "${layout}" in
+    float)  # 16:9 layout: overlay only, the game keeps its size
+      if overlay_running; then
+        stop_overlay; notify '🔴 PoE trade mode OFF' 'Game 16:9 · overlay stopped'
+      else
+        start_overlay; notify '🟢 PoE trade mode ON' 'Game 16:9 · overlay running'
+      fi
+      focus_game
+      ;;
+    tiled) trade_mode_off ;;
     '')  # no game window: only start/stop the overlay
       if overlay_running; then
         stop_overlay; notify '🔴 PoE overlay stopped' 'No game window found'
