@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Screen-share source chooser for xdg-desktop-portal-wlr: auto-picks the game for OBS, else asks.
+#
+# xdpw (chooser_type=dmenu, ~/.config/xdg-desktop-portal-wlr/config) writes one
+# source per line to stdin ("Monitor: DP-1 <make model serial> (DP-1)",
+# "Window: <title> (<hash>)") and shares whatever line comes back on stdout.
+# It does not say which app asks, so the auto-picks below are deliberately
+# narrow; everything else (a browser or Discord screen share) gets the menu.
+#
+# Auto-pick, first match wins, only a "Window: <title> (" line with that exact
+# title (so "Trade - Path of Exile - Firefox" never matches "Path of Exile"):
+#   1. Request: AUTOPICK holds a title and is at most AUTOPICK_TTL s old.
+#      Written by `obs-replay capture --force` right before it opens OBS's
+#      source properties; one-shot, removed on use.
+#   2. OBS start: OBS has been running for at most OBS_START_S seconds and
+#      GAME_TITLE (the last game `obs-replay capture` saw) has a window. OBS
+#      asks for its window capture on every start; the portal cannot restore a
+#      window from a previous session.
+# Otherwise the menu xdpw itself would show (wmenu, then rofi, fuzzel, wofi,
+# bemenu).
+#
+# Every pick ("<epoch>\t<line>") goes to LAST_PICK: obs-replay compares it with
+# the game's start time to tell a stale window capture. The offered lines of
+# the last call go to LAST_LOG. Both live in the runtime dir (tmpfs, per boot).
+
+# No -e: a cancelled menu (non-zero) must still end the script cleanly.
+set -uo pipefail
+
+declare -r RUNTIME="${XDG_RUNTIME_DIR:-/run/user/${UID}}"
+declare -r AUTOPICK="${RUNTIME}/xdpw-autopick"
+declare -r LAST_PICK="${RUNTIME}/xdpw-chooser.pick"
+declare -r LAST_LOG="${RUNTIME}/xdpw-chooser.last"
+declare -r GAME_TITLE="${XDG_STATE_HOME:-${HOME}/.local/state}/obs-replay/game-title"
+declare -ri AUTOPICK_TTL=30
+declare -ri OBS_START_S=60
+declare -r PROMPT='Select a source to share:'
+
+# Print the "Window: <title> (" line among the remaining args, if any.
+window_line() {
+  local -r title="$1"; shift
+  local line
+  [[ -n "${title}" ]] || return 1
+  for line in "$@"; do
+    if [[ "${line}" == "Window: ${title} ("* ]]; then
+      printf '%s\n' "${line}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+requested_title() {
+  local title
+  local -i age
+  [[ -f "${AUTOPICK}" ]] || return 1
+  age=$(( $(date +%s) - $(stat -c %Y -- "${AUTOPICK}") ))
+  title="$(<"${AUTOPICK}")"
+  rm -f -- "${AUTOPICK}"
+  (( age <= AUTOPICK_TTL )) || return 1
+  printf '%s\n' "${title}"
+}
+
+obs_start_title() {
+  local pid
+  local -i age
+  pid="$(pgrep -xo obs)" || return 1
+  age="$(ps -o etimes= -p "${pid}" 2>/dev/null)" || return 1
+  (( age <= OBS_START_S )) && [[ -f "${GAME_TITLE}" ]] || return 1
+  printf '%s\n' "$(<"${GAME_TITLE}")"
+}
+
+menu() {
+  if command -v wmenu >/dev/null 2>&1; then wmenu -p "${PROMPT}" -l 10
+  elif command -v rofi >/dev/null 2>&1; then rofi -dmenu -p "${PROMPT}"
+  elif command -v fuzzel >/dev/null 2>&1; then fuzzel -d -l 10 -p "${PROMPT}"
+  elif command -v wofi >/dev/null 2>&1; then wofi -d -n --prompt="${PROMPT}"
+  else bemenu --prompt="${PROMPT}"
+  fi
+}
+
+main() {
+  local -a lines
+  local title pick=''
+  mapfile -t lines
+  printf '%s\n' "${lines[@]}" >"${LAST_LOG}" 2>/dev/null || true
+  if title="$(requested_title)"; then
+    pick="$(window_line "${title}" "${lines[@]}")"
+  fi
+  if [[ -z "${pick}" ]] && title="$(obs_start_title)"; then
+    pick="$(window_line "${title}" "${lines[@]}")"
+  fi
+  [[ -n "${pick}" ]] || pick="$(printf '%s\n' "${lines[@]}" | menu)"
+  [[ -n "${pick}" ]] || return 1
+  printf '%s\t%s\n' "$(date +%s)" "${pick}" >"${LAST_PICK}" 2>/dev/null || true
+  printf '%s\n' "${pick}"
+}
+
+main "$@"

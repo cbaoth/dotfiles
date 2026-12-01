@@ -1,0 +1,9 @@
+# xdg-desktop-portal-wlr: screen-share source selection.
+# bin/xdpw-chooser shows the usual menu (wmenu), but auto-picks the game window
+# for OBS's game capture: when `obs-replay capture --force` asked for it, and
+# right after OBS starts (see the script header).
+# xdpw runs chooser_cmd through /bin/sh, so $HOME expands. Read at portal start:
+#   systemctl --user restart xdg-desktop-portal-wlr
+[screencast]
+chooser_type=dmenu
+chooser_cmd=$HOME/bin/xdpw-chooser

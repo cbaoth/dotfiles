@@ -20,7 +20,31 @@ Usage:
   obs-replay start            start the buffer; launch OBS with it if not running
   obs-replay stop             stop the buffer
   obs-replay fit              make capture sources cover the canvas (after a profile/canvas change)
+  obs-replay source window|screen
+                              record the game window only (default, safe) or the whole
+                              screen cropped to the game window
+  obs-replay capture [--force] [--quiet] REGEX
+                              keep the active source on the sway window whose class/app_id
+                              matches REGEX, then fit; --quiet: silent when OBS or the window
+                              is missing (bin/poe-trade-toggle runs it on hyper(+Shift)+g)
   obs-replay status           print whether OBS and the buffer are running
+
+Two capture sources, one enabled at a time (a disabled source renders nothing):
+  * "Game Window": a PipeWire capture of the game window. Nothing else can ever
+    end up in the picture, which matters most when streaming. But it is bound
+    to that one window: after the game restarts it shows the last frame
+    forever. Re-selecting needs a click in OBS: the portal never finishes a
+    selection triggered through the WebSocket API (tested 2026-12-01, OBS
+    32.2: the session is created, SelectSources never follows). So `capture`
+    only detects it (the last pick, logged by bin/xdpw-chooser, is older than
+    the game or OBS process), warns, and with --force opens the source's
+    properties with the chooser primed: click "Open Selector", no menu.
+  * "Game Screen": a PipeWire capture of the whole monitor, cropped to the game
+    window's position from the sway tree. Survives game restarts and layout
+    changes (`capture` re-crops), but anything drawn over the game (overlays,
+    notifications, floating windows) is recorded too.
+Create both once in OBS (+ > Screen Capture (PipeWire), pick the game window
+resp. the monitor), named exactly as above.
 
 Fit: profiles carry the canvas size, but the scene collection (and with it each
 source's bounds) is shared, and OBS scales the bounds proportionally when the
@@ -40,6 +64,8 @@ Exit codes: 0 ok, 1 error, 2 usage.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +81,15 @@ DEFAULT_MINUTES = 3
 SAVE_TIMEOUT_S = 30
 # A buffer at most this much longer than the request is kept whole: not worth a cut.
 TRIM_SLACK_S = 5
+WINDOW_SOURCE = "Game Window"
+SCREEN_SOURCE = "Game Screen"
+_RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+# Shared with bin/xdpw-chooser: a one-shot "pick this title" request, the log
+# of its last pick ("<epoch>\t<line>"), and the game title for OBS start.
+AUTOPICK = _RUNTIME / "xdpw-autopick"
+LAST_PICK = _RUNTIME / "xdpw-chooser.pick"
+GAME_TITLE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "obs-replay/game-title"
+RESELECT_TIMEOUT_S = 60
 
 
 class ReplayError(Exception):
@@ -233,6 +268,153 @@ def cmd_fit() -> None:
         notify("Nothing to fit", "No capture source in the current scene")
 
 
+def sway_window(pattern: re.Pattern[str]) -> dict | None:
+    """First sway window whose app_id or X11 class matches.
+
+    Returns {title, pid, rect, output}: rect and output are (x, y, w, h) in layout coordinates.
+    """
+    out = subprocess.run(["swaymsg", "-t", "get_tree", "-r"], check=True, capture_output=True, text=True).stdout
+    stack: list[tuple[dict, dict | None]] = [(json.loads(out), None)]
+    while stack:
+        node, output = stack.pop()
+        if node.get("type") == "output":
+            output = node
+        ident = node.get("app_id") or (node.get("window_properties") or {}).get("class") or ""
+        if node.get("pid") is not None and pattern.search(ident) and output is not None:
+            r, o = node["rect"], output["rect"]
+            return {
+                "title": node.get("name") or "",
+                "pid": node["pid"],
+                "rect": (r["x"], r["y"], r["width"], r["height"]),
+                "output": (o["x"], o["y"], o["width"], o["height"]),
+            }
+        stack.extend((child, output) for child in node.get("nodes", []) + node.get("floating_nodes", []))
+    return None
+
+
+def started_at(pid: int | None) -> float:
+    """Start time of a process (epoch seconds, the /proc entry's mtime); 0 if unknown."""
+    try:
+        return Path(f"/proc/{pid}").stat().st_mtime if pid else 0.0
+    except FileNotFoundError:
+        return 0.0
+
+
+def obs_pid() -> int | None:
+    out = subprocess.run(["pgrep", "-xo", "obs"], check=False, capture_output=True, text=True).stdout.strip()
+    return int(out) if out else None
+
+
+def scene_item(client: obsws.ReqClient, source: str) -> tuple[str, int] | None:
+    """(scene, item id) of source in the current scene, None if it is not there."""
+    scene = client.get_current_program_scene().scene_name
+    try:
+        return scene, client.get_scene_item_id(scene, source).scene_item_id
+    except OBSSDKError:
+        return None
+
+
+def require_item(client: obsws.ReqClient, source: str) -> tuple[str, int]:
+    item = scene_item(client, source)
+    if item is None:
+        raise ReplayError(f'no source "{source}" in the current scene (see obs-replay --help)')
+    return item
+
+
+def screen_mode(client: obsws.ReqClient) -> bool:
+    """True when the screen source is the enabled one."""
+    item = scene_item(client, SCREEN_SOURCE)
+    return item is not None and bool(client.get_scene_item_enabled(*item).scene_item_enabled)
+
+
+def crop_screen_to(client: obsws.ReqClient, win: dict) -> None:
+    """Crop the screen source to the game window (assumes output scale 1)."""
+    scene, item_id = require_item(client, SCREEN_SOURCE)
+    x, y, w, h = win["rect"]
+    ox, oy, ow, oh = win["output"]
+    left, top = max(0, x - ox), max(0, y - oy)
+    crop = {
+        "cropLeft": left,
+        "cropTop": top,
+        "cropRight": max(0, ow - left - w),
+        "cropBottom": max(0, oh - top - h),
+    }
+    client.set_scene_item_transform(scene, item_id, crop)
+
+
+def window_capture_current(win: dict) -> bool:
+    """True if the chooser's last pick was this game window, made after the game and OBS started."""
+    try:
+        stamp, line = LAST_PICK.read_text().rstrip("\n").split("\t", 1)
+    except (FileNotFoundError, ValueError):
+        return False
+    if not line.startswith(f"Window: {win['title']} ("):
+        return False
+    return float(stamp) >= max(started_at(win["pid"]), started_at(obs_pid()))
+
+
+def reselect_window(client: obsws.ReqClient, title: str) -> None:
+    """Open the window source's properties with the chooser primed; wait for the user's click."""
+    require_item(client, WINDOW_SOURCE)
+    AUTOPICK.write_text(title)
+    client.open_input_properties_dialog(WINDOW_SOURCE)
+    notify("Click “Open Selector”", f"{WINDOW_SOURCE} will switch to “{title}” (no menu)", timeout_ms=10000)
+    deadline = time.monotonic() + RESELECT_TIMEOUT_S
+    while time.monotonic() < deadline:
+        if not AUTOPICK.exists():  # xdpw-chooser consumed the request
+            notify("Capture switched", f"{WINDOW_SOURCE} → {title}")
+            return
+        time.sleep(0.2)
+    AUTOPICK.unlink(missing_ok=True)
+    raise ReplayError("no source selection within 60 s, nothing changed")
+
+
+def cmd_capture(pattern: re.Pattern[str], force: bool, quiet: bool) -> None:
+    client = connect()
+    if client is None:
+        if quiet:
+            return
+        raise ReplayError("OBS is not running")
+    win = sway_window(pattern)
+    if win is None:
+        if quiet:
+            return
+        raise ReplayError(f"no window matches {pattern.pattern!r}")
+    GAME_TITLE.parent.mkdir(parents=True, exist_ok=True)
+    GAME_TITLE.write_text(win["title"])
+
+    if screen_mode(client):
+        crop_screen_to(client, win)
+    elif force:
+        reselect_window(client, win["title"])
+    elif not window_capture_current(win):
+        notify(
+            "OBS records an old game window",
+            f"{WINDOW_SOURCE} predates the running game: hyper+r, then c",
+            timeout_ms=8000,
+        )
+    fit_sources(client)
+
+
+def cmd_source(which: str) -> None:
+    client = connect()
+    if client is None:
+        raise ReplayError("OBS is not running")
+    window_item = require_item(client, WINDOW_SOURCE)
+    screen_item = require_item(client, SCREEN_SOURCE)
+    client.set_scene_item_enabled(*window_item, which == "window")
+    client.set_scene_item_enabled(*screen_item, which == "screen")
+    if which == "screen":
+        win = sway_window(re.compile(r"^steam_app_", re.IGNORECASE))
+        if win is not None:
+            crop_screen_to(client, win)
+        fit_sources(client)
+        notify("Recording: whole screen, cropped", "Overlays and popups over the game are recorded too", 8000)
+    else:
+        fit_sources(client)
+        notify("Recording: game window only")
+
+
 def cmd_stop() -> None:
     client = connect()
     if client is None or not buffer_active(client):
@@ -267,6 +449,15 @@ def main(argv: list[str]) -> int:
             cmd_stop()
         elif cmd == "fit" and not args:
             cmd_fit()
+        elif cmd == "capture":
+            flags = {a for a in args if a.startswith("--")}
+            rest = [a for a in args if not a.startswith("--")]
+            if len(rest) != 1 or flags - {"--force", "--quiet"}:
+                print("obs-replay: usage: capture [--force] [--quiet] REGEX", file=sys.stderr)
+                return 2
+            cmd_capture(re.compile(rest[0], re.IGNORECASE), "--force" in flags, "--quiet" in flags)
+        elif cmd == "source" and args in (["window"], ["screen"]):
+            cmd_source(args[0])
         elif cmd == "status" and not args:
             cmd_status()
         else:

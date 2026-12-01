@@ -207,9 +207,17 @@ trade_mode_off() {
   notify '🔴 PoE trade mode OFF' 'Game fullscreen · overlay stopped'
 }
 
+# Point OBS's game capture at the current game window (after a game or OBS
+# restart) and fit it to the canvas; silent no-op when OBS is not running.
+# Detached: it can take a moment and must not delay the key press.
+sync_obs_capture() {
+  command -v obs-replay >/dev/null 2>&1 || return 0
+  setsid --fork obs-replay capture --quiet '^steam_app_238960$' </dev/null >/dev/null 2>&1 || true
+}
+
 main() {
   case "${1:-}" in
-    --layout) toggle_layout; return ;;
+    --layout) toggle_layout; sync_obs_capture; return ;;
     '') ;;
     *) printf 'usage: poe-trade-toggle [--layout]\n' >&2; return 2 ;;
   esac
@@ -236,6 +244,8 @@ main() {
       ;;
     *) trade_mode_on ;;
   esac
+  [[ -n "${layout}" ]] && sync_obs_capture
+  return 0
 }
 
 main "$@"
