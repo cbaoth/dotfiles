@@ -168,12 +168,36 @@ main() {
   coproc SUB { exec pactl subscribe; }
   trap 'kill "${SUB_PID}" 2>/dev/null' EXIT
   trap 'exit 0' TERM INT HUP
+  # Waybar runs this through `sh -c` and on restart (every `swaymsg reload`)
+  # kills only that sh: no signal reaches us, and we only write on a real
+  # change, so not even SIGPIPE ends us. Each orphan kept a `pactl subscribe`
+  # connection; 2026-12-01, 58 of them filled pipewire-pulse's client limit
+  # and every new audio client (OBS) was refused. So exit once re-parented,
+  # checked after every event and at least every 10 s (events arrive every
+  # second or two, short pactl calls alone produce client events, so a
+  # timeout-only check never ran).
   local line
-  while read -r line <&"${SUB[0]}"; do
-    case "${line}" in
-      *" on ${ev} #"*|*" on server") emit ;;
-    esac
+  local -r parent="${PPID}"
+  local -i rc
+  while :; do
+    read -r -t 10 line <&"${SUB[0]}"
+    rc=$?
+    parent_alive "${parent}" || exit 0
+    if (( rc == 0 )); then
+      case "${line}" in
+        *" on ${ev} #"*|*" on server") emit ;;
+      esac
+    elif (( rc <= 128 )); then  # EOF: pactl ended (> 128 is the timeout)
+      break
+    fi
   done
+}
+
+# True while this script's parent is still the one that started it.
+parent_alive() {
+  local -a stat
+  read -r -a stat </proc/$$/stat || return 1
+  [[ "${stat[3]}" == "$1" ]]
 }
 
 main "$@"
