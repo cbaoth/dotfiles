@@ -73,7 +73,8 @@ Look for `Starting speech recognition` / `Stopping speech recognition` pairs. Tw
 - **External activation (desktop shortcut)** (`shortcuts.disable_internal_hotkey`):
   Vocalinux stops reading `/dev/input` (no grab, no key logging) and is
   driven by `vocalinux --start|--stop|--toggle` from a compositor binding.
-- **AltGr+F7** (sway, `40-keybindings.conf`) runs `vocalinux --toggle`, next
+- **AltGr+F7** (sway, `40-keybindings.conf`; Fn+F7 on the MX Mechanical
+  via Solaar since 2026-12-01) runs `vocalinux --toggle`, next
   to the internal Right Ctrl push-to-talk, to compare toggle against
   push-to-talk (2026-10-15). The D-Bus round trip takes about 60 ms. A
   D-Bus start uses the normal mode, not push-to-talk: per the source it

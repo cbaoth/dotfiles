@@ -441,9 +441,10 @@ busctl --user list | grep -i StatusNotifier
 
 # Screenshots
 
-`grimshot` (a `grim` + `slurp` wrapper) is bound to `Print`, `AltGr+F8`,
-`Super+Shift+R` (what the MX Mechanical's fn+F8 macro actually sends) and
-`$hyper+p`. Adding `Ctrl` to any of them switches from the current output to
+`grimshot` (a `grim` + `slurp` wrapper) is bound to `Print`, `AltGr+F8` and
+`$hyper+p`; Fn+F8 on the MX Mechanical is a Solaar rule (it sends
+Super+Shift+S, not Super+Shift+R as noted earlier). Adding `Ctrl` (on AltGr+F8
+also `Shift`) switches from the current output to
 "select an area, window or output". Every binding uses `savecopy` — the shot is
 written to a file *and* put on the clipboard — followed by the freedesktop
 `screen-capture` shutter sound (`canberra-gtk-play`, from

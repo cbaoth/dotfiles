@@ -553,6 +553,35 @@ Just some quick unrefined notes, before I forget:
   - hints:
     - the script is used by a sway shortcut (`home/.config/sway/config.d/40-keybindings.conf`)
     - i verified that the claude code extension, opposed to copilot, always selects A2DP SBC-XQ after turning of voice input, no matter which profile was active before initiating voice input (including off). so it seems to choose the best profile automatically, which is the desired behavior (at least for WH-1000XM4)
+- [ ] Audio input problems on motoko, found 2026-12-01 (parked, all unconfirmed)
+  - Sennheiser Momentum 5: the headset mic (HSP/HFP) never comes up. Every
+    switch to the headset profile fails right away (`spa.bluez5: Failure in
+    Bluetooth audio transport`, kernel `hci0: SCO packet for unknown
+    connection handle`), WirePlumber falls back and the card can get stuck
+    on profile `off` (no output device; fix: `pactl set-card-profile
+    bluez_card.<MAC> a2dp-sink`). A BT restart and headset power cycle did
+    not help. Suspects: multipoint (a second device holding the HFP link),
+    the headset firmware, the MediaTek adapter (`0489:e10a`, logs "Enhanced
+    Setup Synchronous Connection … not supported" at boot). Test with the
+    second device disconnected first. pavucontrol's input-level meters open
+    the BT mic and can trigger the switch themselves.
+  - WH-1000XM4 + Claude Code dictation: works once if the stream is moved to
+    the headset mic by hand in pavucontrol; after the headset goes back to
+    A2DP, the next dictation gets no signal although the stream still names
+    the headset. The default-source flag also drops on every profile switch.
+  - C922 webcam mic delivers digital silence (every sample 0, at +50 dB,
+    unmuted, capture switch on, stream running), also after a USB replug.
+    Next: test on the Windows work PC to tell hardware from Linux.
+  - Vocalinux 0.18.2 deadlocks when the mic stream stalls (here: the failed
+    HFP link): `_record_audio` calls `source.read_chunk()` while holding
+    `_buffer_lock`, `stop_recognition` gives up the 2 s join and then blocks
+    on that lock forever, freezing the UI and D-Bus (`vocalinux --toggle`
+    times out). Only `kill` helps. Worth an upstream report; append to
+    `docs/troubleshooting/vocalinux-ptt-stuck-recording.md`.
+  - Scarlett 2i2 (connected 2026-11-30) had become WirePlumber's configured
+    default sink (`~/.local/state/wireplumber/default-nodes`), so volume keys
+    and the BT fallback went to it. Reset by `pactl set-default-sink` to the
+    headphones; unplug it or set its profile off if it creeps back.
 - evaluate if our custom dotfiles linking system is still the best option for all hosts
   - consider that i would like to have at least a minimal root user setup as well, which is currently not the case. i tried to use the dotfiles repo for root, the basics seem to work, but i think it's a bad idea unless we clearly separate certain things, ensure that no canonical paths to user space are used, and ensure that shell scripts and such are safe to run with root permissions (mostly not designed for that purpose, might be dangerous, mess with file permissions, or similar).
   - i had juast a very brief look into the following tools, there might be more, but i think they are worth a look and evaluation. all "claims" are just anecdotes i read online, vague from memory (so not necessarily accurate):

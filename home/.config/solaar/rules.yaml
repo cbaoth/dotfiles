@@ -10,6 +10,9 @@
 # Keep SOLAAR_DIVERT in that module in step with the keys used here.
 #
 # Fn+F6 (Dictation) is diverted so it stops sending Super+H into sway.
+# The same actions are on AltGr+F4..F9 in sway (40-keybindings.conf, Voice
+# Input) for every other keyboard; keep both in step. Solaar cannot see
+# modifier state on Wayland, so Shift variants exist only on the AltGr row.
 # Notes: docs/reference/keyboard-input.md.
 
 # Fn+F9 (mic icon): toggle the default microphone, with OSD.
@@ -37,9 +40,15 @@
   - Key: [Dictation, pressed]
   - Execute: [tts-speak, toggle]
 
-# Fn+F7 (Emoji): the same, but the clipboard comes first ("copy as markdown"
-# browser extension, "Copy" buttons in AI chats).
+# Fn+F7 (Emoji): Vocalinux dictation into the focused window, toggle.
+# (The clipboard-first read-aloud moved to AltGr+Shift+F6, sway only.)
 - Rule:
   - Key: [Emoji, pressed]
-  - Execute: [tts-speak, toggle, --clipboard]
+  - Execute: [vocalinux, --toggle]
+
+# Fn+F8 (Screen Capture): full-screen screenshot plus shutter sound, as
+# AltGr+F8. Undiverted the key sends Super+Shift+S (sway: layout stacking).
+- Rule:
+  - Key: [Screen Capture, pressed]
+  - Execute: [sh, -c, flameshot-hidpi screen && canberra-gtk-play -i screen-capture]
 ...

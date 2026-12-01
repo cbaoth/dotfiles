@@ -94,10 +94,10 @@ Environment:
   VOICE_NOTE_CPU=1        Force CPU decoding, leaving the GPU free for games
                           or generative AI (sets GGML_VK_VISIBLE_DEVICES=)
 
-Keys on the Logitech MX Mechanical (motoko), via Solaar rules
-(home/.config/solaar/rules.yaml, diversion set by setup/modules/38-solaar.sh):
-  Fn+F4                 toggle
-  Fn+F5                 hold to talk
+Keys (sway, any keyboard; same on the MX Mechanical Fn row via Solaar,
+home/.config/solaar/rules.yaml):
+  AltGr+F4 / Fn+F4      toggle
+  AltGr+F5 / Fn+F5      hold to talk
 EOF
 }
 

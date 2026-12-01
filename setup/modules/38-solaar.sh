@@ -29,7 +29,7 @@ MODULE_HOSTS=(motoko)
 
 declare -r SOLAAR_DEVICE="MX Mechanical Mini"
 # Keys named in home/.config/solaar/rules.yaml.
-declare -ra SOLAAR_DIVERT=("Mute Microphone" "Dictation" "Emoji" "Backlight Down" "Backlight Up")
+declare -ra SOLAAR_DIVERT=("Mute Microphone" "Dictation" "Emoji" "Screen Capture" "Backlight Down" "Backlight Up")
 
 module_run() {
   if ! st::have_cmd solaar; then

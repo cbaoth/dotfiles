@@ -13,9 +13,9 @@ updated: 2026-11-23
 `~/.cache/piper-tts/`. A module makes sense once the engine choice settles
 (see *Next* below).
 
-**Use:** select text anywhere, press **Fn+F6** on the Logitech MX Mechanical (a Solaar rule, see [keyboard input](../reference/keyboard-input.md); other keyboards: bind `tts-speak toggle` in sway). Press again to stop.
+**Use:** select text anywhere, press **AltGr+F6** (sway, any keyboard) or **Fn+F6** on the Logitech MX Mechanical (a Solaar rule, see [keyboard input](../reference/keyboard-input.md)). Press again to stop.
 Selecting is enough (primary selection; clipboard is the fallback).
-**Fn+F7** (`tts-speak toggle --clipboard`) is the same with the clipboard first:
+**AltGr+Shift+F6** (`tts-speak toggle --clipboard`) is the same with the clipboard first:
 for the "copy as markdown" browser extension and the "Copy" buttons of AI chats,
 which is how to get real Markdown out of a page. Browsers offer only plain text
 on the primary selection, no `text/html` (checked 2026-11-08, Vivaldi and Firefox).
@@ -27,7 +27,7 @@ on the primary selection, no `text/html` (checked 2026-11-08, Vivaldi and Firefo
 | `bin/tts-clean` | Engine-independent text cleaner, see *What the cleaner says* below: markdown, footnotes, reference sections, URLs, paths and other entities, dotted abbreviations (`S.M.A.R.T.` -> "Smart", `z.B.` -> "zum Beispiel"), numbers spelled out (de, en), line-wrap repair, sentence chunking, de/en detection. Golden tests: `tests/test_tts_clean.py` |
 | `bin/tts-speak` | Selection/stdin/args -> clean -> engine -> `pw-play`. Playback starts while later chunks are still being synthesized. `toggle` / `stop` / `list`, `-o file` to save, `-k DIR` to keep sessions |
 | `~/.config/tts/tts-speak.conf` | Engine, speed, voice per language (shipped as `home/.config/tts/`) |
-| key binding | Solaar rules in `home/.config/solaar/rules.yaml` (Fn+F6, Fn+F7, motoko); no sway binding |
+| key binding | sway `40-keybindings.conf` (AltGr+F6, AltGr+Shift+F6); Solaar rule in `home/.config/solaar/rules.yaml` (Fn+F6, motoko) |
 
 ## What the cleaner says
 

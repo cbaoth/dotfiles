@@ -7,7 +7,7 @@
 # Toggle mute of the default PipeWire input (microphone) and show a swayosd
 # message. `swayosd-client --input-volume mute-toggle` (swayosd 0.3.0) did not
 # change the state of a bluetooth headset mic here, wpctl does.
-# Used by the Fn+F9 Solaar rule (home/.config/solaar/rules.yaml).
+# Bound to AltGr+F9 (sway) and the Fn+F9 Solaar rule (rules.yaml).
 
 set -euo pipefail
 
