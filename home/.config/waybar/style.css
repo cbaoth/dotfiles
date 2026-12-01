@@ -208,8 +208,10 @@ button:hover {
     background-color: transparent;
 }
 
-/* Center: window title, no segment -- it is context, not status */
-#window {
+/* Center: path to the focused window (bin/sway-focus-path), no segment -- it
+   is context, not status. The highlight of a selected level is pango markup
+   from the script, which keeps its colours in step with this file. */
+#custom-focus-path {
     color: @fg_dim;
     margin: 0 8px;
 }

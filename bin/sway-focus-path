@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+# -*- mode: python; indent-tabs-mode: nil; tab-width: 4 -*-
+# vim: ft=python:et:ts=4:sts=4:sw=4
+"""sway-focus-path: waybar module showing the path to the sway selection.
+
+Replaces waybar's sway/window. It shows every level from the workspace down to
+the focused window and highlights the one that is selected (mod+a one level up,
+mod+Shift+a one down, or a click on a container's tab):
+
+    3 › S › [T·3] › window title
+
+    3   workspace (number)
+    H V T S   splith, splitv, tabbed, stacked
+    ·3  windows inside a selected container, i.e. what a command would act on
+    window-restore glyph   the topmost floating container (floating from here)
+    pin                    ... and it is sticky. Sway itself cannot show this
+                           on a floating group
+
+Streams one JSON line per change for a waybar custom module. One process per
+bar: waybar sets WAYBAR_OUTPUT_NAME, so each bar shows its own output; only the
+output with the focus gets a highlight.
+
+Sway sends NO window or workspace event when a container or workspace gets
+selected, neither through `focus parent` nor through a click. So besides
+reacting to events (window, workspace, binding), the tree is polled. It talks
+to the IPC socket itself to avoid starting a swaymsg process for every poll.
+
+System Python, standard library only (like bin/sway-mode-osd): waybar starts
+it, and it must not depend on uv or a virtual environment.
+
+Usage: sway-focus-path [--once] [--output NAME]
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import select
+import socket
+import struct
+import sys
+from typing import Any
+
+Node = dict[str, Any]
+
+# i3 IPC protocol, see sway-ipc(7)
+MAGIC = b"i3-ipc"
+HEADER = struct.Struct("=II")  # payload length, message type
+SUBSCRIBE = 2
+GET_TREE = 4
+EVENTS = ["window", "workspace", "binding"]
+
+# Upper bound for how long a silent selection change stays unnoticed
+POLL_SECS = 0.25
+
+TITLE_MAX = 70
+LAYOUT_LETTERS = {"splith": "H", "splitv": "V", "tabbed": "T", "stacked": "S"}
+LAYOUT_NAMES = {"splith": "split horizontal", "splitv": "split vertical", "tabbed": "tabbed", "stacked": "stacked"}
+FLOAT_GLYPH = "\uf2d2"  # window-restore, as in the sway/scratchpad module
+STICKY_GLYPH = "\U0001f4cc"  # the pin of $title_sticky (sway config)
+SEPARATOR = " › "
+
+# Pango has no access to the CSS: these mirror ~/.config/waybar/style.css
+SELECTED = '<span background="#2471a3" foreground="#ffffff" weight="bold"> {} </span>'
+INSIDE = '<span foreground="#d8dee9">{}</span>'
+
+
+# {{{ tree --------------------------------------------------------------------
+def children(node: Node) -> list[Node]:
+    """Return the tiled and floating children of a node."""
+    return [*node.get("nodes", []), *node.get("floating_nodes", [])]
+
+
+def is_window(node: Node) -> bool:
+    """Tell a window from a workspace or container."""
+    return node.get("type") != "workspace" and not children(node)
+
+
+def count_windows(node: Node) -> int:
+    """Count the windows inside a node (1 for a window)."""
+    if is_window(node):
+        return 1
+    return sum(count_windows(child) for child in children(node))
+
+
+def path_to_focused(node: Node) -> list[Node]:
+    """Return the nodes from `node` down to the focused one, [] if not inside."""
+    if node.get("focused"):
+        return [node]
+    for child in children(node):
+        if path := path_to_focused(child):
+            return [node, *path]
+    return []
+
+
+def follow_focus(node: Node) -> list[Node]:
+    """Return `node` and its most recently focused descendants, down to a window."""
+    chain = [node]
+    while order := chain[-1].get("focus"):
+        by_id = {child["id"]: child for child in children(chain[-1])}
+        child = by_id.get(order[0])
+        if child is None:
+            break
+        chain.append(child)
+    return chain
+
+
+def visible_chain(tree: Node, output_name: str | None) -> tuple[list[Node], int | None]:
+    """Find what a bar has to show.
+
+    Args:
+        tree: the get_tree reply.
+        output_name: the bar's output, None for the output with the focus.
+
+    Returns:
+        The nodes from the workspace down to a window, and the index of the
+        selected node in that list (None if the focus is on another output).
+    """
+    for output in tree.get("nodes", []):
+        if output.get("name") == "__i3":  # holds the scratchpad
+            continue
+        if output_name is not None and output.get("name") != output_name:
+            continue
+        current = output.get("current_workspace")
+        for workspace in output.get("nodes", []):
+            path = path_to_focused(workspace)
+            if path and (output_name is None or workspace.get("name") == current):
+                return path[:-1] + follow_focus(path[-1]), len(path) - 1
+        if output_name is None:
+            continue
+        for workspace in output.get("nodes", []):
+            if workspace.get("name") == current:
+                return follow_focus(workspace), None
+    return [], None
+
+
+# }}}
+
+
+# {{{ rendering ---------------------------------------------------------------
+def shorten(text: str, limit: int = TITLE_MAX) -> str:
+    """Cut `text` to `limit` characters, marking the cut."""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def workspace_label(workspace: Node) -> str:
+    """Return the workspace number, or its name if it has none."""
+    num = workspace.get("num", -1)
+    return str(num) if num >= 0 else str(workspace.get("name", "?"))
+
+
+def title_of(node: Node) -> str:
+    """Return what to call a window."""
+    return str(node.get("name") or node.get("app_id") or "?")
+
+
+def segment(node: Node, selected: bool) -> str:
+    """Return the pango markup of one level."""
+    if node.get("type") == "workspace":
+        text = workspace_label(node)
+    elif is_window(node):
+        text = shorten(title_of(node))
+    else:
+        text = LAYOUT_LETTERS.get(node.get("layout", ""), "?")
+        if selected:
+            text += f"·{count_windows(node)}"
+    text = html.escape(text, quote=False)
+    if node.get("type") == "floating_con":
+        marks = FLOAT_GLYPH + (f" {STICKY_GLYPH}" if node.get("sticky") else "")
+        text = f"{marks} {text}"
+    return text
+
+
+def describe(node: Node) -> str:
+    """Return the tooltip line of one level."""
+    if node.get("type") == "workspace":
+        return f"workspace {node.get('name', '?')}"
+    if is_window(node):
+        text = f"window: {title_of(node)}"
+    else:
+        layout = LAYOUT_NAMES.get(node.get("layout", ""), "container")
+        count = count_windows(node)
+        text = f"{layout} ({count} window{'' if count == 1 else 's'})"
+    if node.get("type") == "floating_con":
+        text += ", floating" + (", sticky" if node.get("sticky") else "")
+    return text
+
+
+def render(chain: list[Node], selected: int | None) -> dict[str, str]:
+    """Return the waybar JSON object for a chain (empty text hides the module)."""
+    # nothing but a workspace: it holds no window
+    if len(chain) < 2:
+        return {"text": "", "tooltip": "", "class": "empty"}
+
+    leaf = len(chain) - 1
+    # a selected window is the normal case, a highlight would be permanent noise
+    highlight = selected if selected is not None and selected < leaf else None
+    parts = []
+    for index, node in enumerate(chain):
+        text = segment(node, index == highlight)
+        if index == highlight:
+            text = SELECTED.format(text)
+        elif (highlight is not None and index > highlight) or (index == leaf and selected == leaf):
+            text = INSIDE.format(text)
+        parts.append(text)
+
+    if selected is None:
+        css_class = "unfocused"
+    elif highlight is None:
+        css_class = "window"
+    else:
+        css_class = "workspace" if highlight == 0 else "container"
+
+    lines = [
+        ("▶ " if index == selected else "   ") + "  " * index + describe(node) for index, node in enumerate(chain)
+    ]
+    return {"text": SEPARATOR.join(parts), "tooltip": html.escape("\n".join(lines), quote=False), "class": css_class}
+
+
+# }}}
+
+
+# {{{ IPC ---------------------------------------------------------------------
+def connect(path: str) -> socket.socket:
+    """Open a connection to the sway IPC socket."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(path)
+    return sock
+
+
+def read_exact(sock: socket.socket, size: int) -> bytes:
+    """Read exactly `size` bytes."""
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise ConnectionError("sway closed the IPC connection")
+        data += chunk
+    return bytes(data)
+
+
+def receive(sock: socket.socket) -> Any:
+    """Read one IPC message and decode its JSON payload."""
+    header = read_exact(sock, len(MAGIC) + HEADER.size)
+    length, _ = HEADER.unpack(header[len(MAGIC) :])
+    return json.loads(read_exact(sock, length))
+
+
+def request(sock: socket.socket, kind: int, payload: str = "") -> Any:
+    """Send one IPC message and return the reply."""
+    body = payload.encode()
+    sock.sendall(MAGIC + HEADER.pack(len(body), kind) + body)
+    return receive(sock)
+
+
+def stream(path: str, output_name: str | None, once: bool) -> None:
+    """Print a line whenever what the bar shows changes."""
+    commands = connect(path)
+    events = connect(path)
+    if not once:
+        request(events, SUBSCRIBE, json.dumps(EVENTS))
+    parent = os.getppid()
+    last = None
+    while True:
+        line = json.dumps(render(*visible_chain(request(commands, GET_TREE), output_name)))
+        if line != last:
+            print(line, flush=True)
+            last = line
+        if once:
+            return
+        # wake on the first event, then drain the burst; the timeout is the poll
+        timeout = POLL_SECS
+        while select.select([events], [], [], timeout)[0]:
+            receive(events)
+            timeout = 0
+        # output only changes now and then, so a gone waybar may not show up as
+        # a broken pipe for a long time
+        if os.getppid() != parent:
+            return
+
+
+# }}}
+
+
+def main() -> int:
+    """Run the command line interface."""
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--once", action="store_true", help="print the current line and exit")
+    parser.add_argument(
+        "--output",
+        default=os.environ.get("WAYBAR_OUTPUT_NAME"),
+        help="output to show (default: $WAYBAR_OUTPUT_NAME, else the focused one)",
+    )
+    args = parser.parse_args()
+
+    path = os.environ.get("SWAYSOCK")
+    if not path:
+        print("sway-focus-path: SWAYSOCK is not set, is sway running?", file=sys.stderr)
+        return 1
+    try:
+        stream(path, args.output, args.once)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    except OSError as err:  # includes ConnectionError: sway exited
+        print(f"sway-focus-path: {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

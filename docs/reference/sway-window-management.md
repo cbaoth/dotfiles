@@ -42,7 +42,26 @@ only follows the tiling layer, so a selection that came out of a floating group
 could not get back. Hence the script.
 
 A selected workspace has no highlight of its own. Everything on it looks
-selected, so it is hard to tell apart from the topmost container.
+selected, so it is hard to tell apart from the topmost container. The bar shows
+which level it is.
+
+### Where am I? The path in the bar
+
+`bin/sway-focus-path` (waybar module, centre) shows every level from the
+workspace down to the focused window and highlights a selected one:
+`3 › S › [T·2] › title`.
+
+| Part | Meaning |
+| ---- | ------- |
+| number | workspace |
+| `H` `V` `T` `S` | splith, splitv, tabbed, stacked |
+| `·2` | windows inside the selected container, i.e. what a command acts on |
+| window-restore glyph | topmost floating container: floating from this level down |
+| pin | that floating level is sticky, groups included |
+
+A selected window is not highlighted. Below a selected level the path follows
+the focus history, which is also where `mod+Shift+a` goes. The tooltip lists
+the levels with their window counts. Each bar shows its own output.
 
 **Mouse:** clicking the tab of a nested group first activates the group's last
 active window. A second click on the same tab selects the whole group, a third
@@ -101,12 +120,36 @@ Both are `bin/sway-wstate`, which always picks the topmost floating container.
   a workspace with the default tabbed layout it arrived wrapped in a tabbed
   container.
 
+A thick border works like the pin: it belongs to windows. Giving every member
+one would have to be redone whenever a window joins or leaves, so groups have
+none; the bar shows their sticky state.
+
 ### Opening a tiled window next to a floating group
 
 New windows join the focused floating group. To open a tiled one instead,
 press `mod+a` until the **workspace** is selected, then `mod+Return`. Extra
 presses do no harm. `mod+p` does not help while the workspace has no tiled
 window (`Failed to find a tiling container in workspace`).
+
+## Removing a redundant parent container
+
+Floating and tiling again leaves levels with a single child, e.g.
+`T[S[T[a b]]]`. `split none` removes such a level. It is **not bound** to a
+key. Select the **only child** first, then run it:
+
+| Selected | Result of `split none` |
+| -------- | ---------------------- |
+| a window that has siblings | error `Can only flatten a child container with no siblings` |
+| the inner tab group (1x `mod+a`) | `T[a b]`: just the tabs |
+| the stack (2x) | `S[T[a b]]`: only the outer wrapper is gone |
+| a single window alone in a split (`T[a v[b]]`) | `T[a b]` |
+
+From a terminal that is a tab of the group:
+`swaymsg 'focus parent, split none'`.
+
+Sway keeps such levels on purpose and never merges tab groups by itself, so a
+group moved into another one stays a sub-group. Floating only the inner group
+of `S[T[...]]` leaves the stack empty, and sway removes it.
 
 ## Moving windows (`mod+Alt+Shift+<direction>`)
 
@@ -173,6 +216,8 @@ Measured on sway 1.12: **selecting a container or workspace emits no `window`
 or `workspace` IPC event**, neither through `focus parent` nor through the
 second click on a group's tab. Selecting a window does. Anything that displays
 the current selection has to hook the key bindings or poll `get_tree`.
+`sway-focus-path` polls every 250 ms over the IPC socket (measured on motoko:
+0.17 % of one core for the module; sway's own load barely changed).
 
 `[con_id=N] focus` and `[con_id=N] floating enable` work on containers, not on
 workspaces.

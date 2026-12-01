@@ -15,7 +15,7 @@
         "sway/scratchpad"
     ],
     "modules-center": [
-        "sway/window"
+        "custom/focus-path"
     ],
     "modules-right": [
         "network",
@@ -59,8 +59,16 @@
         "tooltip-format": "{app}: {title}"
     },
 
-    "sway/window": {
-        "max-length": 80
+    // Path from the workspace down to the focused window, with the selected
+    // level highlighted (mod+a / mod+Shift+a), replaces sway/window: see
+    // bin/sway-focus-path. It cuts long titles itself ("max-length" would not
+    // know about its markup).
+    "custom/focus-path": {
+        "exec": "sway-focus-path",
+        "return-type": "json",
+        "restart-interval": 2,
+        "format": "{}",
+        "tooltip": true
     },
 
     "clock": {
