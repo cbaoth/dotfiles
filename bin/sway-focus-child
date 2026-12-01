@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Select one level down in the sway container tree: the most recently focused
+# child of the selected workspace or container, the reverse of `focus parent`.
+#
+# Sway's own `focus child` only follows the tiling layer from a workspace: after
+# `focus parent` out of a floating group it cannot get back into it. The focus
+# list in the IPC tree covers both layers.
+#
+# Usage: sway-focus-child
+# Does nothing if a window is selected, which has no children.
+
+# -e: exit on error  -u: unset vars are errors  -o pipefail: propagate pipe failures
+set -euo pipefail
+
+main() {
+  local target
+  target=$(swaymsg -t get_tree | jq -r '
+    first(recurse(.nodes[], .floating_nodes[]) | select(.focused == true))
+    | .focus[0] // empty')
+  [[ -n "${target}" ]] || return 0
+  swaymsg "[con_id=${target}] focus" > /dev/null
+}
+
+main "$@"

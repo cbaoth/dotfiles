@@ -347,6 +347,16 @@ already does it.
       `sway-arrange` orders each app within itself; the later-swept app gets the
       later tabs (`[rules]` block order decides `0`/`all`). Interleaving is not
       expressible.
+- [ ] [M] Show which level is selected (`mod+a` gives little visual feedback,
+      none at workspace level). Proposed 2026-12-01, not decided: a waybar
+      module in place of `sway/window` showing the whole focus path with the
+      selected level highlighted, e.g. `3 > [S] > T > title`, plus floating and
+      sticky markers (sway shows no sticky indicator on groups). Constraint:
+      container selection emits no IPC event (see
+      `docs/reference/sway-window-management.md`, *For scripts*), so it needs
+      polling, or key hooks that miss mouse clicks. Optional later: a separate
+      `mod+Alt+a` mode to jump to a level, with the path in `sway-mode-osd`.
+      Not `mod+a` itself as a mode: only a mode's own bindings work inside it.
 - [ ] [M] `bin/sway-layout` — snapshot/restore the container tree of
       **already-running** windows: workspace, nesting, `tabbed`/`stacked`, order,
       split ratios. Never relaunches anything, so `con_id` matching is exact

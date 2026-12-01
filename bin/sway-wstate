@@ -13,12 +13,25 @@
 #   floating only      → $float:  $border_floating
 #   tiling             → $border_default, plain "%title"
 #
+# Floating and sticky act on the TOPMOST floating container of whatever is
+# focused: from any window or nested container inside a floating group, the
+# whole group is toggled. Sway honours sticky only there (a flag on a child is
+# stored but has no effect). Only a window can carry the border and title
+# indicator, so a floating or sticky group has none ("Only views can have
+# borders", and the topmost container has no title bar of its own).
+#
 # Note: per-window border colors are not supported by Sway; border thickness
 # plus a colored (pango markup) title is the closest sticky indicator.
 #
 # Usage: sway-wstate <command>
-#   float   Toggle floating state of the focused window
-#   sticky  Toggle sticky state; auto-floats the window when enabling sticky
+#   float   Toggle floating state of the focused window, container or floating
+#           group
+#   sticky  Toggle sticky state of the same; tiled targets are floated and made
+#           sticky, even if they still carry a (hidden) sticky flag
+#   move WORKSPACE
+#           Move the focused window or container to WORKSPACE and follow it.
+#           Disables sticky first (sway refuses to move a sticky container) and
+#           removes the indicator from a window that loses it
 #   sheer [OPACITY]
 #           Toggle translucency of the focused window: opaque -> OPACITY
 #           (default 0.85), translucent -> opaque. Bind with the config's
@@ -67,51 +80,117 @@ sway_cmd() {
   swaymsg -- "$cmd"
 }
 
-# Output: "<sticky> <type> <id>", e.g. "true floating_con 217" or "false con 42"
-get_focused_state() {
-  swaymsg -t get_tree \
-    | jq -r 'recurse(.nodes[]?, .floating_nodes[]?) | select(.focused == true) | "\(.sticky) \(.type) \(.id)"' \
-    | head -1
-}
+# jq: describe what float/sticky have to act on, as "<layer> <id> <kind> <sticky>"
+#   layer  floating   the focus is the topmost floating container, or inside it
+#          tiled      the focused window or container is tiled
+#          workspace  the workspace itself is selected (mod+a all the way up)
+#   kind   view (a window) or container (a group of windows)
+# shellcheck disable=SC2016  # jq variables, not shell expansions
+declare -r JQ_TARGET='
+  # nodes from the root down to the focused one
+  def focus_path:
+    if .focused then [.]
+    else . as $n | (.nodes[], .floating_nodes[]) | focus_path | [$n] + .
+    end;
+  first(focus_path)
+  | . as $path
+  | (first($path[] | select(.type == "floating_con")) // null) as $float
+  | ($float // $path[-1]) as $t
+  | (if $t.type == "workspace" then "workspace"
+     elif $float then "floating"
+     else "tiled"
+     end) as $layer
+  | (if ($t.nodes | length) == 0 then "view" else "container" end) as $kind
+  | "\($layer) \($t.id) \($kind) \($t.sticky // false)"
+'
+
+get_target() { swaymsg -t get_tree | jq -r "${JQ_TARGET}"; }
 
 # Floating off/on loses the float rect (sway re-centers at a default size), so the
 # rect is stashed before disabling and re-applied after enabling again. Never lets
 # a failure here break the toggle. See bin/sway-float-geometry (stash/unstash).
 cmd_float() {
-  local sticky type cid
-  read -r sticky type cid < <(get_focused_state)
+  local layer cid kind sticky
+  read -r layer cid kind sticky < <(get_target)
 
-  # $-names are sway config variables (20-styles.conf, 30-variables.conf)
-  if [[ "$type" == "floating_con" ]]; then
-    sway-float-geometry --con-id "$cid" stash || true
-    sway_cmd 'floating disable, border $border_default, title_format "%title"'
-  else
-    if [[ "$sticky" == "true" ]]; then
-      # Preserve sticky indicator if sticky was already set
-      sway_cmd '$stick'
+  # $-names are sway config variables (20-styles.conf, 30-variables.conf).
+  # Containers take no border: sway rejects it and drops the rest of the list.
+  case "${layer}" in
+    floating)
+      sway-float-geometry --con-id "${cid}" stash || true
+      if [[ "${kind}" == "view" ]]; then
+        sway_cmd "[con_id=${cid}]"' floating disable, border $border_default, title_format "%title"'
+      else
+        swaymsg "[con_id=${cid}] floating disable"
+      fi
+      ;;
+    tiled)
+      if [[ "${kind}" != "view" ]]; then
+        swaymsg "[con_id=${cid}] floating enable"
+      elif [[ "${sticky}" == "true" ]]; then
+        # Preserve sticky indicator if sticky was already set
+        sway_cmd "[con_id=${cid}]"' $stick'
+      else
+        sway_cmd "[con_id=${cid}]"' $float'
+      fi
+      sway-float-geometry --con-id "${cid}" unstash || true
+      ;;
+    workspace)
+      # sway wraps all tiled windows in a new container and floats that
+      swaymsg floating enable
+      ;;
+  esac
+}
+
+# Enabling floats the target, so a tiled window gets re-centered at a default
+# size: put its stashed float rect back, as cmd_float does.
+cmd_sticky() {
+  local layer cid kind sticky
+  read -r layer cid kind sticky < <(get_target)
+
+  if [[ "${layer}" == "workspace" ]]; then
+    p_err "a workspace cannot be sticky, select a window or a group"
+    return 1
+  fi
+
+  if [[ "${layer}" == "floating" && "${sticky}" == "true" ]]; then
+    if [[ "${kind}" == "view" ]]; then
+      sway_cmd "[con_id=${cid}]"' $unstick'
     else
-      sway_cmd '$float'
+      swaymsg "[con_id=${cid}] sticky disable"
     fi
-    sway-float-geometry --con-id "$cid" unstash || true
+    return 0
+  fi
+
+  if [[ "${kind}" == "view" ]]; then
+    sway_cmd "[con_id=${cid}]"' $stick'
+  else
+    swaymsg "[con_id=${cid}] floating enable, sticky enable"
+  fi
+  if [[ "${layer}" == "tiled" ]]; then
+    sway-float-geometry --con-id "${cid}" unstash || true
   fi
 }
 
-# Both branches float the window (see $stick / $unstick), so a tiled window gets
-# re-centered at a default size: put its stashed float rect back, as cmd_float does.
-cmd_sticky() {
-  local sticky type was_type cid
-  read -r _ was_type cid < <(get_focused_state)
-  swaymsg sticky toggle
-  read -r sticky type _ < <(get_focused_state)
+# One script call for the whole step: `exec` in a binding is asynchronous, so a
+# sway command list could not wait for it before moving.
+cmd_move() {
+  local -r workspace="${1:?workspace name required}"
+  local cid type kind sticky
+  read -r type cid kind sticky < <(swaymsg -t get_tree | jq -r '
+    first(recurse(.nodes[], .floating_nodes[]) | select(.focused == true))
+    | "\(.type) \(.id) \(if (.nodes | length) == 0 then "view" else "container" end) \(.sticky // false)"')
 
-  if [[ "$sticky" == "true" ]]; then
-    sway_cmd '$stick'
+  # a selected workspace is not moved (the former binding did nothing either)
+  [[ "${type}" != "workspace" ]] || return 0
+
+  if [[ "${type}" == "floating_con" && "${kind}" == "view" && "${sticky}" == "true" ]]; then
+    sway_cmd "[con_id=${cid}]"' $unstick'
   else
-    sway_cmd '$unstick'
+    swaymsg sticky disable
   fi
-  if [[ "$was_type" != "floating_con" ]]; then
-    sway-float-geometry --con-id "$cid" unstash || true
-  fi
+  swaymsg "move container to workspace \"${workspace}\""
+  swaymsg "workspace \"${workspace}\""
 }
 
 cmd_sheer() {
@@ -141,13 +220,14 @@ cmd_sheer() {
   fi
 }
 
-p_usg() { printf 'Usage: %s <float|sticky|sheer [OPACITY]>\n' "$(basename "$0")"; }
+p_usg() { printf 'Usage: %s <float|sticky|move WORKSPACE|sheer [OPACITY]>\n' "$(basename "$0")"; }
 
 main() {
   local cmd="${1:-}"
   case "$cmd" in
     float)  cmd_float ;;
     sticky) cmd_sticky ;;
+    move)   cmd_move "${2:-}" ;;
     sheer)  cmd_sheer "${2:-}" ;;
     -h|--help) p_usg; exit 0 ;;
     *)
