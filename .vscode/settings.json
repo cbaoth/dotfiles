@@ -2,13 +2,5 @@
     "[shellscript]": {
         "editor.defaultFormatter": "mkhl.shfmt"
     },
-    "chat.tools.terminal.autoApprove": {
-        "sway-start": true,
-        "swaymsg": true,
-        "findmnt": true,
-        "shellcheck": true,
-        "system-setup": true,
-        "mountpoint": true
-    },
     "shfmt.formatIgnored": false
 }
