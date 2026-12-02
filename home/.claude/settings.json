@@ -24,6 +24,7 @@
     "additionalDirectories": [
       "/home/cbaoth/dotfiles/**",
       "/home/cbaoth/git/**",
+      "/home/cbaoth/Workspaces/**",
       "/home/cbaoth/notes/**",
       "/home/cbaoth/.*/**"
     ],
@@ -432,6 +433,7 @@
       "Read(//home/cbaoth/bin/**)",
       "Read(//home/cbaoth/dotfiles/**)",
       "Read(//home/cbaoth/git/**)",
+      "Read(//home/cbaoth/Workspaces/**)",
       "Read(//home/cbaoth/lib/**)",
       "Read(//run/user/1000/systemd/generator.late/**)",
       "Read(//tmp/**)",
