@@ -69,7 +69,7 @@ Sources: [X870E Carbon manual (PDF)](https://download-2.msi.com/archive/mnu_exe/
 only a paper one). Identified 2026-07 from the original box in the basement, since
 the unit is routed into a cable channel and its label is not visible in situ.
 
-### It is a *good* PSU. That is not the point.
+### It is a *good* PSU — That is not the point
 
 Straight Power 11 is be quiet!'s high-end line — 80+ Gold, fully modular, FSP-built.
 The failure mode here has nothing to do with build quality:
@@ -99,7 +99,7 @@ and this is a strong suspect, not an afterthought. See
 
 ### GPU power delivery (checked 2026-07-12)
 
-```
+```ascii
 PSU ──8-pin──┐
              ├── Y-adapter ──16-pin 12VHPWR──> GPU (single socket)
 PSU ──8-pin──┘

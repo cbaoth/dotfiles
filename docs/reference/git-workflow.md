@@ -140,6 +140,7 @@ git stash branch wip/foo stash@{0}        # turn a stash into a branch
 ```
 
 Rules that prevent lost work:
+
 - Prefer **`apply`** over `pop`. `pop` drops the stash; if applying hits a
   conflict it can look like the stash vanished. `apply` leaves it intact until
   you explicitly `git stash drop`.
@@ -171,6 +172,7 @@ git rebase --continue      # or: git merge --continue
 ```
 
 Helpers:
+
 - `git checkout --ours <file>` / `--theirs <file>` — take one side wholesale.
 - `git mergetool` — open a 3-way tool (VS Code's merge editor works well).
 - `git rebase --abort` / `git merge --abort` — bail out, restore the pre-op state.
@@ -180,17 +182,21 @@ Helpers:
 
 - **`git reflog`** — a log of everywhere `HEAD` has been. Recovers commits after
   a bad reset/rebase, or a dropped stash, for ~90 days:
+
   ```sh
   git reflog                 # find the good state, e.g. HEAD@{5} or a hash
   git reset --hard HEAD@{5}  # go back to it
   ```
+
 - **Backup tag before anything risky** — an instant, named undo point:
+
   ```sh
   git tag bak/pre-rebase-$(date +%Y%m%d) master
   # ... risky operation ...
   git reset --hard bak/pre-rebase-YYYYMMDD   # if it went wrong
   git tag -d bak/pre-rebase-YYYYMMDD         # remove once confirmed good
   ```
+
 - **`git status` and `git log --oneline --graph --all`** before pushing —
   cheap sanity checks.
 
