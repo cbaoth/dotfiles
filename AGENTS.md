@@ -95,23 +95,25 @@ The extended human-readable shell guide is `docs/shell-style-guide.md` —
 reference documentation only; for agents the instruction files above are
 authoritative. Setup details: `docs/agent-instructions.adoc`.
 
-### Slash Commands (repo-level, shared)
+### Slash Commands (repo-level, shared, as skills)
 
-The same single-source-plus-symlink pattern as the instruction files, applied to
-slash commands:
+Slash commands are skills (VS Code deprecated `.github/prompts/*.prompt.md` in
+favor of skills). Same single-source-plus-symlink pattern as the instruction
+files:
 
 | File | Consumer |
 | ---- | -------- |
-| `.github/prompts/cb-note.prompt.md` | **Source of truth.** GitHub Copilot Chat → `/note` |
-| `.claude/commands/note.md` → symlink to it | Claude Code → `/note` |
+| `.github/skills/note/SKILL.md` | **Source of truth.** GitHub Copilot (VS Code, CLI) → `/note` |
+| `.claude/skills/note` → directory symlink to it | Claude Code → `/note` |
 
-Keep shared command files free of tool-specific placeholders (`$ARGUMENTS` for
-Claude, `${input:...}` for Copilot) — both tools already see whatever the user
-typed after the command, so plain prose works in both.
+`disable-model-invocation: true` in the frontmatter keeps it user-invoked only
+(like the old prompt file). The skill name must match its directory name. Keep
+shared skill files free of tool-specific placeholders (`$ARGUMENTS` for Claude,
+`${input:...}` for Copilot) — both tools already see whatever the user typed
+after the command, so plain prose works in both.
 
-Note: Copilot **CLI** does not read `.github/prompts/` yet
-([copilot-cli#618](https://github.com/github/copilot-cli/issues/618)); this
-currently reaches Copilot in VS Code only.
+A new skill under `.github/skills/` needs a `!.github/skills/<name>/` exception
+in `.gitignore` (everything else in `.github/` is ignored by default).
 
 These are **repo-level on purpose.** `/note` is saturated with knowledge specific
 to this repo (the `docs/` buckets, `setup/modules/`, the public-repo sanitization

@@ -1,16 +1,16 @@
 ---
 name: note
 description: Capture what we just did as a system note (and extract a setup module if it's automatable)
-agent: agent
+disable-model-invocation: true
 ---
-
 Capture the work from this session as a system note.
 
 If a topic or hint was supplied alongside the command, focus the capture on that.
 Otherwise, use the whole session.
 
 > Shared file: this is the single source for both Claude Code (`/note`, via the
-> symlink at `.claude/commands/note.md`) and GitHub Copilot Chat (`/note`).
+> directory symlink `.claude/skills/note`) and GitHub Copilot (`/note` in VS Code
+> and CLI).
 > Keep it free of tool-specific placeholders like `$ARGUMENTS` or
 > `${input:...}` — both tools already see whatever the user typed after the
 > command.
@@ -24,6 +24,18 @@ Notes are split by **access tier** first, then by **kind**.
 - Public `docs/` in this repo: generic machine setup, troubleshooting, cheatsheets.
 - Private `~/notes/`: anything vserver-internal, work, personal, gaming, or with
   real hostnames/credentials/identifiers in it. **When in doubt, `~/notes`.**
+
+**Check once whether `~/notes` exists** (`test -d ~/notes`). It is deliberately
+not cloned on work hosts, since it can hold sensitive personal data. If it is
+missing, treat that as intended, not as an error:
+
+- Never ask the user to clone it, never suggest it, never warn that it is
+  missing.
+- Do not write private-tier content anywhere else (not in this public repo, not
+  in `_local/`). Capture only what is generic and sanitized in `docs/`, and drop
+  the rest.
+- Work hostnames and employer-specific details stay out of this public repo in
+  any case.
 
 **Kind — which bucket?** (see `docs/README.md`)
 
@@ -99,4 +111,5 @@ grep -rIEn '([0-9a-f]{2}:){5}[0-9a-f]{2}|[0-9A-F]{8}-[0-9A-F]{4}|[0-9A-F]{16}' d
 
 Say which file(s) you wrote or updated, whether a module was extracted, and
 anything you deliberately left out (and why). If you put it in `~/notes` rather
-than here, say so and explain what made it private.
+than here, say so and explain what made it private. Without `~/notes`, one short
+line that private details were left out is enough; no follow-up questions.

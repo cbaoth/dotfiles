@@ -94,6 +94,7 @@ secrets.*
 !.github/instructions/cb-*.md
 !.github/agents/cb-*.md
 !.github/skills/cb-*.md
+!.github/skills/note/
 !.github/prompts/cb-*.prompt.md
 
 # Local Claude Code state (may contain sensitive info, e.g. API keys).
