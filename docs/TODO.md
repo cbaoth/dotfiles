@@ -1120,3 +1120,15 @@ the vserver). Details and the apt/curl_cffi/PEP 668 reasoning:
 - [x] [M] `~/git/web-tools-container`'s yt-dlp came from conda-forge (stale,
       no self-update, no curl_cffi). 2026-11-01: the port to `system-setup`
       installs it via this module (see Docker & Devcontainers)
+
+# 12. Agent permissions — Claude Code ↔ Copilot (added 2026-12-02)
+
+Research, options and open decisions: [docs/setup/agent-permissions.md](setup/agent-permissions.md);
+dead ends: [docs/troubleshooting/copilot-autoapprove-scopes.md](troubleshooting/copilot-autoapprove-scopes.md).
+
+- [ ] [S] Decide: curated Copilot allow list + generated guard list (option A3) and where it lives
+- [ ] [M] Domain list generator → VS Code URL rules, Copilot CLI `allowedUrls`, Claude `WebFetch(domain:)`
+- [ ] [M] Copilot CLI wrapper with hard `--deny-tool` list (decide first)
+- [ ] [S] Test whether the WSL-side machine settings file applies `autoApprove` rules
+- [ ] [S] Try Assisted permissions and the sandbox privately; check the work policy first
+- [ ] [S] Narrow rules for read-only `npm`/`pip`, `systemctl`, `code --list-extensions` (User settings)
