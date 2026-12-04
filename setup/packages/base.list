@@ -93,6 +93,7 @@ python-is-python3
 
 # Development tools
 shellcheck
+shfmt
 
 # Cron & scheduling
 # cronic wraps a cron job so output is mailed only on failure. Crontabs

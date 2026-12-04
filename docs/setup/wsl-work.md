@@ -57,7 +57,8 @@ The caveats are repeated as comments next to each entry in `base.list`.
 Kept in `base.list` (all free, no policy concern): zsh, vim, neovim, tmux,
 htop, btop, lsof, git, git-lfs, gh, wget, curl, rsync, sshfs, gnupg, bat, less,
 multitail, ripgrep, fd-find, jq, gawk, parallel, zip/unzip, 7zip, python3 tools,
-shellcheck, cronic, jdupes, rmlint, gdu, rename. `wsl.list`: emacs-nox, wslu.
+shellcheck, shfmt, cronic, jdupes, rmlint, gdu, rename. `wsl.list`: emacs-nox,
+wslu.
 
 ## No personal backups or notes at work
 

@@ -3,7 +3,7 @@ title: Ubuntu base setup
 hosts: [all]
 status: resolved
 tags: [ubuntu, apt, packages, bootstrap]
-updated: 2026-10-08
+updated: 2026-12-04
 automated_by: setup/modules/00-apt-base.sh
 ---
 
