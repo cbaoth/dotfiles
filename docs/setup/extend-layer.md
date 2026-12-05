@@ -22,8 +22,8 @@ Upstream: <https://dreymar.colemak.org/layers-extend.html>
 
 ## Usage
 
-`Scroll_Lock` / `$mod+Insert` cycles the groups (`bin/kbd-layout-toggle`,
-notification shows the active one):
+`Scroll_Lock` / `$mod+Insert` cycles the groups (`bin/kbd-layout-toggle`;
+an OSD and the waybar module show the active one):
 
 1. `custom(extend)` — Colemak, **CapsLock held = Extend** (default)
 2. `custom(basic)` — Colemak, CapsLock = Ctrl

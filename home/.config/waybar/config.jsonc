@@ -26,6 +26,7 @@
         "battery",
         "power-profiles-daemon",
         "custom/sway-awake",
+        "custom/kbd-layout",
         "custom/volume",
         "custom/mic",
         "tray",
@@ -215,6 +216,18 @@
         "tooltip": true,
         "on-click": "sway-awake toggle",
         "on-click-right": "sway-awake toggle 30m"
+    },
+
+    // Active keyboard layout group (bin/kbd-layout-toggle, event driven):
+    // neutral for the default (Colemak + Extend), highlighted otherwise, since
+    // shortcuts then sit on other keys. Click cycles the groups.
+    "custom/kbd-layout": {
+        "exec": "kbd-layout-toggle waybar",
+        "return-type": "json",
+        "restart-interval": 2,
+        "format": "{}",
+        "tooltip": true,
+        "on-click": "kbd-layout-toggle"
     },
 
     // swaync: bell + unread count (bin/swaync-waybar), coloured by the highest

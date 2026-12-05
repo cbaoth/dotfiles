@@ -8,6 +8,12 @@
 #
 # Usage: kbd-layout-toggle         switch to the next layout group
 #        kbd-layout-toggle sync    re-apply the XWayland map (exec_always)
+#        kbd-layout-toggle waybar  stream the active group as waybar JSON
+#
+# A switch is confirmed with a swayosd OSD: it vanishes by itself, leaves no
+# notification behind and is not muted by Do Not Disturb. The standing
+# indicator is the waybar module custom/kbd-layout: class "default" for the
+# first group, "alternate" (highlighted, see style.css) for any other.
 #
 # swaymsg xkb_switch_layout covers native Wayland apps; setxkbmap on DISPLAY=:0
 # is required separately because XWayland does not propagate Sway's XKB group
@@ -33,19 +39,81 @@ sync_x11() {
   fi 2>/dev/null
 }
 
+# Confirm the switch on screen; notification only if swayosd is unavailable.
+show_osd() {
+  swayosd-client --custom-icon input-keyboard --custom-message "$1" \
+    > /dev/null 2>&1 \
+    || notify-send --transient --expire-time=2000 "Keyboard Layout" "$1"
+}
+
+# One waybar JSON line for the active group. Only keyboards with several layouts
+# count (virtual ones bring their own single-layout keymap); should they
+# disagree, the highest group wins so that a non-default one never stays hidden.
+waybar_line() {
+  swaymsg -r -t get_inputs | jq -c '
+    [.[] | select(.type == "keyboard" and (.xkb_layout_names | length) > 1)]
+    | max_by(.xkb_active_layout_index)
+    | if . == null then {text: ""} else
+        .xkb_active_layout_name as $name
+        | (if $name | test("Extend") then "EXT"
+           elif $name | test("Colemak") then "CMK"
+           elif $name | test("QWERTY") then "QWE"
+           else $name end) as $short
+        | {text: "\udb80\udf0c \($short)",
+           class: (if .xkb_active_layout_index == 0
+                   then "default" else "alternate" end),
+           tooltip: "Keyboard layout: \($name)\nClick: next layout"}
+      end'
+}
+
+# Print a line at start and on every change (sway input events, no polling).
+stream_waybar() {
+  local line last=""
+  local -r parent="${PPID}"
+  local -i rc=0
+  coproc SUB { exec swaymsg -r -m -t subscribe '["input"]'; }
+  trap 'kill "${SUB_PID}" 2>/dev/null' EXIT
+  trap 'exit 0' TERM INT HUP
+  while :; do
+    if (( rc == 0 )); then
+      line="$(waybar_line)"
+      if [[ "${line}" != "${last}" ]]; then
+        printf '%s\n' "${line}"
+        last="${line}"
+      fi
+    fi
+    read -r -t 10 _ <&"${SUB[0]}"
+    rc=$?
+    # Waybar restarts leave this script orphaned (see bin/audio-status): exit
+    # once re-parented.
+    parent_alive "${parent}" || exit 0
+    # 1 = EOF, the subscription ended; > 128 is the timeout
+    (( rc == 0 || rc > 128 )) || break
+  done
+}
+
+# True while this script's parent is still the one that started it.
+parent_alive() {
+  local -a stat
+  read -r -a stat < "/proc/$$/stat" || return 1
+  [[ "${stat[3]}" == "$1" ]]
+}
+
 main() {
   case "${1:-}" in
     sync)
       sync_x11
       ;;
+    waybar)
+      stream_waybar
+      ;;
     "")
       swaymsg -q input type:keyboard xkb_switch_layout next
       sync_x11
-      notify-send --expire-time=2000 "Keyboard Layout" \
-        "$(active_layout xkb_active_layout_name)"
+      show_osd "$(active_layout xkb_active_layout_name)"
       ;;
     *)
-      echo "Usage: ${0##*/} [sync]" >&2
+      echo "Usage: ${0##*/} [sync|waybar]" >&2
       exit 1
       ;;
   esac

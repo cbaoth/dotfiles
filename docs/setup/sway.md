@@ -45,7 +45,7 @@ To read the effective config as one stream (e.g. to connect a `$variable` defini
 
 | Keys | Action |
 | ---- | ------ |
-| `Scroll_Lock` / `$mod+Insert` | Cycle Colemak + Extend → Colemak → QWERTY (`kbd-layout-toggle`) |
+| `Scroll_Lock` / `$mod+Insert` | Cycle Colemak + Extend → Colemak → QWERTY (`kbd-layout-toggle`); OSD on switch, waybar shows the active one (gold = not default) |
 | `$mod+y`, then a key | Same as `$hyper+<key>`, for keyboards without the ISO key |
 
 - **CapsLock = Ctrl** in all groups, built into `custom(mods)`; in the Extend

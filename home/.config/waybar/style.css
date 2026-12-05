@@ -31,6 +31,7 @@
 @define-color info        #5dade2;
 @define-color info_bg     #2471a3;
 @define-color notice      #f1c40f;
+@define-color notice_bg   #9a7d0a;
 @define-color warn        #e67e22;
 @define-color warn_bg     #d35400;
 @define-color crit        #ff6b6b;
@@ -88,6 +89,7 @@ button:hover {
 #battery,
 #power-profiles-daemon,
 #custom-sway-awake,
+#custom-kbd-layout,
 #custom-volume,
 #custom-mic,
 #tray,
@@ -109,6 +111,7 @@ button:hover {
 #battery,
 #power-profiles-daemon,
 #custom-sway-awake,
+#custom-kbd-layout,
 #custom-volume,
 #custom-mic,
 #tray,
@@ -127,6 +130,7 @@ button:hover {
 /* clickable segments */
 #power-profiles-daemon:hover,
 #custom-sway-awake:hover,
+#custom-kbd-layout:hover,
 #custom-volume:hover,
 #custom-mic:hover,
 #custom-power-warn:hover,
@@ -349,6 +353,21 @@ button:hover {
 
 #custom-sway-awake.auto {
     color: @info;
+}
+
+/****************************************************************************
+  Custom module 'kbd-layout' (bin/kbd-layout-toggle waybar)
+    .default     = Colemak + Extend                dim
+    .alternate   = any other group: shortcuts sit on other keys, so a habit
+                   can trigger something destructive. Highlighted.
+ ****************************************************************************/
+#custom-kbd-layout {
+    color: @fg_dim;
+}
+
+#custom-kbd-layout.alternate {
+    background-color: @notice_bg;
+    color: #ffffff;
 }
 
 #tray > .passive {
