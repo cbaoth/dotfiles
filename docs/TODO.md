@@ -261,6 +261,26 @@ sway). Journal, dead ends and limits:
 - [ ] [S] Verify on puppet (deployed by `dotfiles-link`, untested there)
 - [ ] [S] Bridge `PRIMARY` too? Only if select-in-wine → middle-click-in-Wayland
       turns out to be missed
+- [ ] [M] Clipboard keeper for Wayland apps: a copy should survive closing
+      its source window (copy in a throwaway foot terminal, close it, paste:
+      today the copy is gone, unlike X11/Windows/Android). X11 copies already
+      survive via the bridge (`wl-copy` serves them).
+  - **First search for existing, well-maintained tools** (active upstream,
+    packaged or easy to install) before writing one; prefer one that also
+    brings useful extras (history, search/picker, per-app rules, images).
+    Check how it fits the existing vicinae clipboard history.
+  - Hard requirement: a **block list / secret handling**, so it never keeps
+    or restores copies from password managers. KeePassXC marks its copies
+    with `x-kde-passwordManagerHint`; skip those, and never restore the
+    clipboard after a deliberate clear (KeePassXC's clear-timeout must keep
+    working). Optionally also block by source app.
+  - Why `wl-clip-persist` was rejected (2026-10-17): it restores every
+    emptied clipboard and so fights KeePassXC's clear; see
+    [`docs/troubleshooting/xwayland-clipboard-to-wayland.md`](troubleshooting/xwayland-clipboard-to-wayland.md).
+  - Not a fix for the sway clipboard fd-leak freezes (wlroots#3580,
+    [`docs/troubleshooting/awakened-poe-trade-sway.md`](troubleshooting/awakened-poe-trade-sway.md)
+    section 10); a keeper adds a Wayland clipboard source that X11 apps read
+    through the same relay, so test it with the fd watchdog running.
 
 ## Game streaming — Moonlight / Sunshine (parked 2026-08-16)
 
