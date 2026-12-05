@@ -429,3 +429,43 @@ reproducible on demand; active hunting stopped. If it happens again: wait for
 sway to recover (it did after ~6 min), then collect `_local/fdwatch log`,
 sway's `session.log`, vicinae's clipboard lines for that minute, and the
 active browser tab.
+
+### Update 2026-12-05: two more leaks, one without game or Firefox
+
+**13:18 (game session).** Caught live by the watchdog: leak start 13:18:19,
+active X window PoE (`steam_app_238960`, 16:9 windowed on a floating
+workspace). Trigger as remembered: mouse moved from the focused PoB window
+onto the game window (focus follows mouse). Clipboard owner since 13:10:13
+was Firefox (92 bytes text + `text/x-moz-url-priv`). Growth ~700 fds/s,
+peak ~470 000. sway held ~152 000 distinct pipes, three fds each, no other
+process holding an end. APT killed by the watchdog at 13:18:39: **no
+effect**, so APT is ruled out. `wl-copy` timed out while sway was stuck;
+after sway answered again, replacing the clipboard owner and then killing
+Firefox and the game released **nothing**. sway drained the pipes itself at
+~100–400 fds/s at 99 % CPU (laggy session) until a reboot.
+
+**18:14 (no game, no Firefox involvement).** Tiled workspace with ungoogled
+Chromium and XnView (flatpak, Qt on **X11**, `QT_QPA_PLATFORM=xcb`). Last
+action: copying a file name in XnView (Alt+Shift+C or Ctrl+C in a file dialog
+that closed shortly after). The bridge bridged that X11 copy at 18:09:44
+(18 bytes); sway hit EMFILE at about 18:14:40. Watchdog not running (it does
+not survive a reboot). Recovered with `pkill -9 sway` + `sway-start`.
+
+**Correlations** (four leaks: 11-17, 11-18, 12-05 13:18, 12-05 18:14):
+
+- Common to all: the X11 ↔ Wayland clipboard relay inside wlroots
+  (`xwayland/selection/outgoing.c`, an X11 client reading a Wayland-owned
+  clipboard), plus floods of `xwm.c:1457 Failed to get window property`.
+- **Not** the clipboard bridge: it was stopped during two of the four
+  (11-18 paused by the toggle; 12-05 13:18 stopped since 12-01 18:01), and it
+  never bridged more than 41 copies a minute, against ~230 relay requests a
+  second during a leak.
+- Timeline: bridge added 2026-10-17; **sway 1.11 → 1.12, wlroots 0.19 →
+  0.20.2, Xwayland 24.1.10 → 24.1.14 upgraded 2026-10-26**; first recorded
+  freeze 2026-11-17. The upgrade is the better suspect (regression in the
+  wlroots 0.20 selection code), unconfirmed.
+- The bridge got defensive limits anyway (min 0.5 s between bridged copies,
+  brake after 10 in 10 s for 60 s, identical content within 5 s not re-sent).
+
+Next: report upstream (wlroots) with these logs; incident logs kept on motoko
+in `_local/freeze-2026-12-05/`.
