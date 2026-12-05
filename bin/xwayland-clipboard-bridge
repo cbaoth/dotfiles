@@ -42,6 +42,13 @@ SECRET_TARGET = "x-kde-passwordManagerHint"
 TEXT_MIME = "text/plain;charset=utf-8"
 XCLIP_TIMEOUT = 3  # s; an X11 owner that never answers must not block the loop
 WM_WAIT = 30  # s to wait for the wlroots XWM on startup
+# Safeguards (2026-12-05, after the sway fd-leak freezes; the bridge was not
+# the cause, but must never be able to amplify a clipboard storm):
+MIN_INTERVAL = 0.5  # s between two bridged copies; faster owner changes are not a human
+BURST_MAX = 10  # bridged copies within BURST_WINDOW s trip the brake ...
+BURST_WINDOW = 10.0
+BRAKE_PAUSE = 60.0  # ... which pauses bridging for this long
+REPEAT_WINDOW = 5.0  # s; identical content again within this is not re-sent
 
 verbose = False
 
@@ -84,8 +91,48 @@ def wm_base(d: display.Display, mask: int) -> int:
         time.sleep(1)
 
 
+class Guard:
+    """Rate limit and dedupe for bridged copies."""
+
+    def __init__(self) -> None:
+        self.recent: list[float] = []  # monotonic times of bridged copies
+        self.paused_until = 0.0
+        # (mime, hash, time) of the last bridged copy. Only a quick repeat counts:
+        # a later identical copy may follow a Wayland copy the bridge never sees.
+        self.last_copy: tuple[str, int, float] | None = None
+
+    def allow(self, owner: int) -> bool:
+        now = time.monotonic()
+        if now < self.paused_until:
+            debug(f"owner {owner:#x}: brake active, skipped")
+            return False
+        self.recent = [t for t in self.recent if now - t < BURST_WINDOW]
+        if self.recent and now - self.recent[-1] < MIN_INTERVAL:
+            debug(f"owner {owner:#x}: within {MIN_INTERVAL}s of the last copy, skipped")
+            return False
+        if len(self.recent) >= BURST_MAX:
+            self.paused_until = now + BRAKE_PAUSE
+            log(f"brake: {len(self.recent)} copies in {BURST_WINDOW:.0f}s, pausing {BRAKE_PAUSE:.0f}s")
+            return False
+        return True
+
+    def is_repeat(self, mime: str, data: bytes) -> bool:
+        now, key = time.monotonic(), (mime, hash(data))
+        last = self.last_copy
+        self.last_copy = (*key, now)
+        return last is not None and last[:2] == key and now - last[2] < REPEAT_WINDOW
+
+    def record(self) -> None:
+        self.recent.append(time.monotonic())
+
+
+guard = Guard()
+
+
 def bridge(owner: int) -> None:
     """Copy the current CLIPBOARD (owned by a real X11 client) to Wayland."""
+    if not guard.allow(owner):
+        return
     raw = xclip_out("TARGETS")
     targets = set(raw.decode(errors="replace").split()) if raw else set()
     if SECRET_TARGET in targets:
@@ -100,6 +147,11 @@ def bridge(owner: int) -> None:
             break
     else:
         debug(f"owner {owner:#x}: no text or image target ({len(targets)} offered)")
+        return
+    guard.record()
+    if guard.is_repeat(mime, data):
+        # Same content again within seconds: an app re-taking ownership, not a copy.
+        debug(f"owner {owner:#x}: same {mime} as last bridged copy, skipped")
         return
     # wl-copy forks and serves the content until the next copy replaces it.
     subprocess.run(["wl-copy", "--type", mime], input=data, check=False)
