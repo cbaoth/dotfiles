@@ -508,3 +508,28 @@ Findings (watchdog census + bridge journal):
   is at most a trigger that makes the race likely, not the only path.
 
 Next: A/B test, the same steps with the bridge stopped.
+
+### Update 2026-12-06 14:57: A/B test, bridge stopped
+
+Same steps with the bridge stopped (only VS Code, foot, XnView; a `wl-paste`
+loop polling every 0.5 s):
+
+- XnView's dialog froze again, for ~60 s, then recovered on its own. A
+  `wl-paste` read through sway blocked for the same 60 s
+  (14:57:10.5 → 14:58:10.5), then continued.
+- **No leak**: sway stayed at ~240 fds, no new `convert selection failed`,
+  sway responsive throughout.
+
+So two separate problems:
+
+1. **XnView (Qt) hangs ~60 s** after `Ctrl+C` in its "Save as" dialog, as
+   clipboard and PRIMARY owner (`0xe0000e`), with or without the bridge.
+2. **sway leaks** only when, during that hang, something else happened. With
+   the bridge running, the bridge read the dialog's copy directly via X11
+   (xclip) and then **made Wayland the clipboard owner** (`wl-copy`), so
+   wlroots had to hand the clipboard back to X11 while the X11 side was
+   stuck. Reading through sway (`wl-paste`) alone did not leak.
+
+Hypothesis (unconfirmed): a Wayland clipboard change while an X11 owner is
+hung mid-transfer starts the self-loop. Test: during the dialog hang, run
+`wl-copy test` from foot, bridge still stopped.
