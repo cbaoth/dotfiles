@@ -129,6 +129,18 @@ xkb_symbols "extend" {
     key <AC03> { repeat = no };
     key <AC04> { repeat = no };
 
+    // Extend+R = Super (was the mouse wheel down, which never worked). With
+    // A/S/T the left home row becomes one modifier row: Ext + a r s t = Alt
+    // Super Shift Ctrl, for sway bindings on Extend keys (arrows n/e/i/u,
+    // Esc, Space = Return). Only Extend keys chord usefully: Ext+R+F is
+    // Super+XF86Back, not Super+f. Levels 7/8 (Extend2) stay upstream's.
+    // repeat = no as on A/S/T: holding r no longer repeats in any group.
+    key <AC02> { repeat = no,
+                 symbols[Group1] = [ NoSymbol, NoSymbol, NoSymbol, NoSymbol,
+                                     Super_L, Super_L ],
+                 actions[Group1] = [ NoAction(), NoAction(), NoAction(), NoAction(),
+                                     SetMods(modifiers=Mod4), SetMods(modifiers=Mod4) ] };
+
     // Key types: extend(lv5) uses EIGHT_LEVEL_SEMIALPHABETIC, which consumes
     // Shift on Extend levels, so Extend+S+T+N arrives as Ctrl+Left instead of
     // Ctrl+Shift+Left (no word selection). The *_WITH_LEVEL5_LOCK types keep

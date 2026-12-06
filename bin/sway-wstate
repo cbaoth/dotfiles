@@ -83,7 +83,7 @@ sway_cmd() {
 # jq: describe what float/sticky have to act on, as "<layer> <id> <kind> <sticky>"
 #   layer  floating   the focus is the topmost floating container, or inside it
 #          tiled      the focused window or container is tiled
-#          workspace  the workspace itself is selected (mod+a all the way up)
+#          workspace  the workspace itself is selected (mod+f all the way up)
 #   kind   view (a window) or container (a group of windows)
 # shellcheck disable=SC2016  # jq variables, not shell expansions
 declare -r JQ_TARGET='

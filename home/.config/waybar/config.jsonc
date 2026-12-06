@@ -61,7 +61,7 @@
     },
 
     // Path from the workspace down to the focused window, with the selected
-    // level highlighted (mod+a / mod+Shift+a), replaces sway/window: see
+    // level highlighted (mod+f / mod+Shift+f), replaces sway/window: see
     // bin/sway-focus-path. It cuts long titles itself ("max-length" would not
     // know about its markup).
     "custom/focus-path": {

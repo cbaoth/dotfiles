@@ -364,13 +364,10 @@ below wait until the trial has settled.
       button n. Ext+` is free for it: upstream's `Pointer_EnableKeys` there is
       an X11 MouseKeys toggle and is voided in `custom(extend)`, which is why
       pressing it does nothing.
-- [ ] [S] VS Code: every Extend key fails on the first press while CapsLock
-      is held ("The key combination (CapsLock, DownArrow) is not a command."),
-      then works. Probable cause: the `capslock z` / `capslock shift+z`
-      chord bindings (Undo/Redo) in `~/.config/Code/User/keybindings.json`
-      make CapsLock a chord prefix, so the next key is taken as the chord's
-      second part. Not yet confirmed by removing them; doing so loses Ext+Z
-      undo in VS Code (Ctrl+Z stays).
+- [x] [S] VS Code: every Extend key failed on the first press while CapsLock
+      was held. Cause: the `capslock z` chord bindings (Undo/Redo) made
+      CapsLock a chord prefix. Disabled in `~/.config/Code/User/keybindings.json`
+      (2026-12-06), arrows work; Ext+Z undo in VS Code is gone (Ctrl+Z stays).
 - [ ] [M] Use Hyper (ISO key) more: non-critical shortcuts in emacs, VS Code,
       sway, maybe zsh/foot. ISO-only, so never for anything an ANSI keyboard
       (notebook) needs. Check first what Electron makes of Mod3

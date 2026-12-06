@@ -47,7 +47,7 @@
   - Execute: [vocalinux, --toggle]
 
 # Fn+F8 (Screen Capture): full-screen screenshot plus shutter sound, as
-# AltGr+F8. Undiverted the key sends Super+Shift+S (sway: layout stacking).
+# AltGr+F8. Undiverted the key sends Super+Shift+S (Colemak r, unbound in sway).
 - Rule:
   - Key: [Screen Capture, pressed]
   - Execute: [sh, -c, flameshot-hidpi screen && canberra-gtk-play -i screen-capture]

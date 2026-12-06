@@ -56,7 +56,7 @@ declare -r JQ_TARGET='
     else [.] + (first((.nodes[], .floating_nodes[]) | select(has_focus))
                 | focus_path)
     end;
-  # a focused parent container (mod+a): follow its focus history to a window
+  # a focused parent container (mod+f): follow its focus history to a window
   def descend:
     . as $p
     | if (.[-1].focus | length) == 0 then .

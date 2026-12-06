@@ -4,8 +4,8 @@
 """sway-focus-path: waybar module showing the path to the sway selection.
 
 Replaces waybar's sway/window. It shows every level from the workspace down to
-the focused window and highlights the one that is selected (mod+a one level up,
-mod+Shift+a one down, or a click on a container's tab):
+the focused window and highlights the one that is selected (mod+f one level up,
+mod+Shift+f one down, or a click on a container's tab):
 
     3 › S › [T·3] › window title
 

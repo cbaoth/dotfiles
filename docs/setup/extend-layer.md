@@ -4,7 +4,7 @@ hosts: [motoko, puppet]
 status: open
 revisit: 2026-11
 tags: [keyboard, xkb, colemak, extend, sway, layers, autohotkey]
-updated: 2026-10-23
+updated: 2026-12-05
 ---
 
 # Extend layer
@@ -45,22 +45,23 @@ Extend1, positional. Letters are **Colemak** letters (what the key types here):
 |      | Esc  | WhUp~| BrBck| BrFwd| MsUp~| PgUp | Home | Up   | End  | Del  | Esc  | Ins  |
 +------+------+------+------+------+------+------+------+------+------+------+------+------+
 |Caps+ |A     |R     |S     |T     |D     |H     |N     |E     |I     |O     |'     |\     |
-| EXT  | Alt  | WhDn~| Shift| Ctrl | MsDn~| PgDn | Left | Down | Right| Back | Menu | BrFav|
+| EXT  | Alt  | Super| Shift| Ctrl | MsDn~| PgDn | Left | Down | Right| Back | Menu | BrFav|
 +------+------+------+------+------+------+------+------+------+------+------+------+------+
 |ISO   |Z     |X     |C     |V     |B     |K     |M     |,     |.     |/     |Spc   |
 |Hyper | Undo*| Cut* | Copy*|Paste*| MBt1 | MBt2 | MBt3 | MsLe~| MsRi~|Compse| Enter|
 +------+------+------+------+------+------+------+------+------+------+------+------+
 * = keysym only, ~ = unusable (see Known limits).   Esc+Ext = CapsLock
-Mouse keys (W R G D B K M , .) are unused; free for reassignment once the trial shows what is missing.
+Mouse keys (W G D B K M , .) are unused; free for reassignment once the trial shows what is missing.
 ```
 
-The point is the **home-row modifiers** `A`/`S`/`T` = Alt/Shift/Ctrl, which
-chord with the rest of the layer, and Shift passes through:
+The point is the **home-row modifiers** `A`/`R`/`S`/`T` = Alt/Super/Shift/Ctrl,
+which chord with the rest of the layer, and Shift passes through:
 
 - `Ext-T+N` → Ctrl-Left (previous word)
 - `Ext-S+T+N` → Ctrl-Shift-Left (select previous word)
 - `Ext-T+O` → Ctrl-Backspace (delete previous word)
 - `Ext-A+4` → Alt-F4
+- `Ext-R+N` → Super-Left (sway: new split level), `Ext-R+A+S+N` → Super-Alt-Shift-Left
 
 ## How it is built
 
@@ -119,6 +120,15 @@ active: a held Extend+T arrived as Ctrl+t (zsh `transpose-chars`, VS Code
 `<AC04>`. Repeat is a per-key property, so holding `a`/`s`/`t` no longer
 repeats the letter in **any** group — the price, judged acceptable.
 
+### Extend+R = Super (2026-12-05)
+
+Upstream's wheel-down (never worked, see Known limits) gave way to Super:
+`SetMods(modifiers=Mod4)` on levels 5/6 of `<AC02>`, `repeat = no` as on A/S/T.
+Only Extend keys chord usefully with it: Ext+R+F is Super+XF86Back, not
+Super+f. Simulated with libxkbcommon (the keymap sway uses): Ext+R+N gives
+`Left` with `Mod4`, the same as the physical Super key plus Ext+N. Whether a
+keyboard registers five held keys at once (rollover) is up to the hardware.
+
 ### Extend+` disabled
 
 `extend(lv5)` puts `Pointer_EnableKeys` (an X11 MouseKeys toggle, no use here)
@@ -141,9 +151,12 @@ on `` ` ``; `custom(extend)` voids levels 5–8 to keep the key free.
      in GTK; Shift+Ext+Z (`Redo`) nowhere by default.
    - **VS Code needs `"keyboard.dispatch": "keyCode"`.** The default `code`
      matches shortcuts by physical key, so Ext+Q did not close the command
-     palette, Ext+1… did nothing, and T-then-S fired Ctrl+S. Undo/Redo are
-     chords in `keybindings.json` (`capslock z`, `capslock shift+z`): VS Code
-     has no Undo/Redo key names and sees CapsLock, then a bare Z.
+     palette, Ext+1… did nothing, and T-then-S fired Ctrl+S. VS Code has no
+     Undo/Redo key names and sees CapsLock, then a bare Z. Chord bindings
+     (`capslock z` → undo) fixed that but made CapsLock a chord prefix: every
+     other Extend key then failed on its first press ("The key combination
+     (CapsLock, DownArrow) is not a command"). Disabled in `keybindings.json`
+     (2026-12-06); Extend arrows work again, Ext+Z has no undo in VS Code.
 2. **Mouse keys only half work.** Clicks (B/K/M) and single pointer steps
    (G/D/,/.) do work — what executes them on Wayland is unconfirmed — but
    pointer moves do not repeat (≈80 presses across a terminal window), and the
