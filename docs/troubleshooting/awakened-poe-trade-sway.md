@@ -3,7 +3,7 @@ title: Awakened PoE Trade overlay on Sway (XWayland, Proton)
 hosts: [motoko]
 status: workaround
 tags: [sway, xwayland, wlroots, electron, proton, clipboard, game, path-of-exile, colemak]
-updated: 2026-11-18
+updated: 2026-12-06
 ---
 
 # Awakened PoE Trade overlay on Sway (XWayland, Proton)
@@ -469,3 +469,38 @@ not survive a reboot). Recovered with `pkill -9 sway` + `sway-start`.
 
 Next: report upstream (wlroots) with these logs; incident logs kept on motoko
 in `_local/freeze-2026-12-05/`.
+
+### Update 2026-12-06: reproducible with an XnView "Save as" dialog
+
+Upstream: same bug as [wlroots#3580](https://gitlab.freedesktop.org/wlroots/wlroots/-/work_items/3580)
+(open since 2023, no reply); transfers never time out
+([wlroots#2710](https://gitlab.freedesktop.org/wlroots/wlroots/-/work_items/2710)).
+
+Reproduction (five leaks 2026-12-05 late to 12-06 14:37, three recovered in
+seconds, two needed `pkill -9` of XnView or a reboot):
+
+1. XnView MP (X11 Qt flatpak): open an image, `Alt+Shift+C` (copy path), fine.
+2. `Ctrl+Shift+S` ("Save as"), name field: `Ctrl+A`, `Ctrl+C`.
+3. The dialog freezes (sway and other windows stay responsive); within 0-4 s
+   sway's fd count jumps to 13k-42k.
+
+Findings (watchdog census + bridge journal):
+
+- The windows piling up belong to client base `0x200000`, **sway's own XWM**
+  (28,648 windows, +5,154 in 2 s). No app is flooding requests: wlroots
+  creates a window per transfer and loops against itself. Matches #3580,
+  where requestor ids are `0x2003xx` and owner `0x200001`.
+- Every one of the five leaks started within 0-4 s of the bridge copying
+  from the **dialog's** X client (`0x120000e`, after reboot `0x100000e`).
+  Copies from XnView's main window (`0x1000005`, text and 400 KB PNG, ~20
+  times) never leaked.
+- Twice the dialog answered a text request with its **TARGETS list as the
+  text** (114 bytes: `TIMESTAMP TARGETS MULTIPLE SAVE_TARGETS ...`), which
+  then became the clipboard content: crossed replies, a protocol race.
+- After the reboot sway logged `incoming.c:465 convert selection failed`
+  (X11 → Wayland direction) at the leak, plus 64k `Failed to get window
+  property`.
+- Earlier leaks (11-18, 12-05 13:18) happened with the bridge stopped, so it
+  is at most a trigger that makes the race likely, not the only path.
+
+Next: A/B test, the same steps with the bridge stopped.
