@@ -566,3 +566,19 @@ owner is hung) and `wl-paste` blocking until the owner answers.
 Workaround candidate: XnView MP's flatpak (1.12.3, Qt 6.8.9) bundles the Qt
 Wayland plugin but forces `QT_QPA_PLATFORM=xcb`. Running it natively on
 Wayland would keep it off the XWayland clipboard path entirely.
+
+### Update 2026-12-06 evening: XnView moved to native Wayland (workaround)
+
+    flatpak override --user --env=QT_QPA_PLATFORM=wayland com.xnview.XnViewMP
+    # revert: flatpak override --user --unset-env=QT_QPA_PLATFORM com.xnview.XnViewMP
+
+Tested: browsing, thumbnails, settings, video, fullscreen, copy/paste both
+ways, no freezes in the "Save as" test. Side effects: the dark theme now
+applies, and drag and drop into Wayland and flatpak apps works (it did not
+under X11). Minor: during a drag the cursor shows no drag/copy feedback and
+switches to the resize cursor at tile borders; the drop itself works.
+Earlier "no NFS access" was only the shares not being mounted after a reboot.
+
+This removes the known trigger (Qt X11 dialog hang), not the wlroots bug:
+any other X11 client that hangs as clipboard owner can still start it.
+Watchdog and bridge stay on.
