@@ -533,3 +533,36 @@ So two separate problems:
 Hypothesis (unconfirmed): a Wayland clipboard change while an X11 owner is
 hung mid-transfer starts the self-loop. Test: during the dialog hang, run
 `wl-copy test` from foot, bridge still stopped.
+
+### Update 2026-12-06 afternoon: focus on the hung dialog drives the leak
+
+`wl-copy test` during the hang (bridge stopped): the dialog recovered at once
+and sway did not leak (run 1). Runs 2-3: after that, moving the mouse into the
+dialog and clicking (focus follows mouse) gave micro freezes, then a leak
+(19,370 fds, the watchdog recovered it). Run 4: one click, then focus away:
+no leak. Further observations:
+
+- Left alone with focus elsewhere, the hung dialog recovers reliably after
+  **~5 s** (5-10 attempts; visible when it fades to its unfocused look).
+  5 s is Qt's X11 clipboard timeout (`QXcbClipboard`).
+- While the dialog keeps focus it stays hung, and input made meanwhile is
+  replayed once it recovers.
+- Freeze severity scales with interaction on the hung dialog: repeated
+  clicks, mouse movement, focus switching back and forth. Mild cases: micro
+  freezes or a leak the watchdog recovers; severe ones need `pkill -9` of
+  XnView over SSH.
+
+Working model (unconfirmed, for the upstream report): Qt's dialog takes the
+clipboard and then waits for a selection reply; the request reaches the
+wlroots XWM, which relays to the X11 owner, which is the blocked dialog
+itself: a circular wait that only Qt's 5 s timeout breaks. Each focus change
+onto an X11 window makes wlroots sync the selection again, i.e. start
+another transfer against the hung owner. Transfers never time out
+(wlroots#2710), each holds pipes and a window, and they pile up. This fits
+#3580 (owner `0x200001` and requestors `0x2003xx` are both the XWM), the
+bridge-triggered leaks (its `wl-copy` is one more selection change while the
+owner is hung) and `wl-paste` blocking until the owner answers.
+
+Workaround candidate: XnView MP's flatpak (1.12.3, Qt 6.8.9) bundles the Qt
+Wayland plugin but forces `QT_QPA_PLATFORM=xcb`. Running it natively on
+Wayland would keep it off the XWayland clipboard path entirely.
