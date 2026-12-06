@@ -23,7 +23,7 @@ CL_SCRIPT_PATH="$(cd "$(dirname "${_cl_self}")" 2>/dev/null && pwd -P || exit 1)
 CL_SCRIPT_FILE="$(basename "${_cl_self}")"
 unset _cl_self
 # used given date format for print/log messages
-CL_TIMESTAMP_FORMAT="%Y-%m-%dT%H:%M:%S%z"  # full timestamp
+CL_TIMESTAMP_FORMAT="%Y-%m-%dT%H:%M:%S.%3N%z"  # full timestamp with milliseconds (GNU date)
 declare -r CL_SCRIPT_PATH CL_SCRIPT_FILE CL_TIMESTAMP_FORMAT
 export CL_SCRIPT_PATH CL_SCRIPT_FILE CL_TIMESTAMP_FORMAT
 
