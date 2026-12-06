@@ -297,11 +297,10 @@ Goal: XnView's "Open with" (`Alt+N`, context menu) launches other flatpaks
 `to-clipboard-workflow.sh`) with the selected file's path.
 
 - [ ] [M] Make "Open with" reach the host. State 2026-12-06:
-  - Override granted: `flatpak override --user
-    --talk-name=org.freedesktop.Flatpak com.xnview.XnViewMP` (lets XnView
-    run `flatpak-spawn --host`, i.e. any host command: no sandbox left).
-    Roll back if this stays unused: `flatpak override --user
-    --no-talk-name=org.freedesktop.Flatpak com.xnview.XnViewMP`.
+  - Needs `flatpak override --user --talk-name=org.freedesktop.Flatpak
+    com.xnview.XnViewMP` (lets XnView run `flatpak-spawn --host`, i.e. any
+    host command: no sandbox left). Tried, then rolled back
+    (`--no-talk-name=...`); re-grant to continue.
   - Path `/usr/bin/flatpak-spawn` + arguments `--host flatpak run <app-id>`
     fails: `bwrap: execvp <image path>: Permission denied`, i.e. XnView
     apparently drops or reorders the Arguments field and the file ends up as
@@ -314,8 +313,8 @@ Goal: XnView's "Open with" (`Alt+N`, context menu) launches other flatpaks
     from its own name via `$0`) plus symlinks generated from `flatpak list`
     (like the existing auto-generated flatpak shell functions); or look for
     an existing tool that already does this first.
-- [ ] [S] AIMetaTools scripts: move to `uv run` (old venv/conda setup no
-      longer exists) and `wl-copy` instead of `xclip`; separate repo.
+- [ ] [S] AIMetaTools `to-clipboard-workflow.sh` (fixed for uv + `wl-copy`
+      2026-12-06, works from a shell): test it from XnView once the above works.
 
 ## Game streaming — Moonlight / Sunshine (parked 2026-08-16)
 
