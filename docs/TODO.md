@@ -84,6 +84,14 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
 
 ## commons.sh
 
+- [ ] [S] `cl::join_lines`: consider escaping additional control characters beyond
+  `\r` and NUL (e.g. BEL, BS, FF, VT), or add an `--escape-all` flag for full
+  control; may also want an awk fallback with a note about the silent NUL truncation
+- [ ] [S] Review `unfold()` in `.aliases` now that `cl::join_lines` exists: they serve
+  different purposes (`unfold` does N-line column grouping via `paste`; `cl::join_lines`
+  joins all lines into one) but the naming may cause confusion. Consider renaming
+  `unfold` to something more descriptive (e.g. `tabulate`) or adding a cross-reference
+  comment between the two.
 - [ ] [S] Fix known typos in comments (e.g., `FUNCTONS` → `FUNCTIONS`)
 - [ ] [S] Add missing type declarations (`-r`, `-i`, `-a`) and ensure all functions have documentation comments
 - [ ] [S] Consider versioning `commons.sh` for backward compatibility tracking
@@ -320,7 +328,23 @@ below wait until the trial has settled.
 - [ ] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
 - [ ] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk`
 - [ ] [M] Re-map the keys that are dead on Wayland (mouse keys, Ext+Z/X/C/V
-      only send `Undo`/`XF86Copy`… keysyms) to something useful
+      only send `Undo`/`XF86Copy`… keysyms) to something useful. Mouse
+      movement, wheel and probably clicks can all go (user, 2026-12-05). First
+      one done: Ext+R = Super (2026-12-05), so Ext + a r s t = Alt Super Shift
+      Ctrl on the home row.
+- [ ] [M] Idea: a dedicated **mouse mode** instead of mouse keys on Extend,
+      for the rare case without a working mouse: a toggle (sway mode or key)
+      under which arrows move the pointer, PgUp/PgDn scroll and 1..n click
+      button n. Ext+` is free for it: upstream's `Pointer_EnableKeys` there is
+      an X11 MouseKeys toggle and is voided in `custom(extend)`, which is why
+      pressing it does nothing.
+- [ ] [S] VS Code: every Extend key fails on the first press while CapsLock
+      is held ("The key combination (CapsLock, DownArrow) is not a command."),
+      then works. Probable cause: the `capslock z` / `capslock shift+z`
+      chord bindings (Undo/Redo) in `~/.config/Code/User/keybindings.json`
+      make CapsLock a chord prefix, so the next key is taken as the chord's
+      second part. Not yet confirmed by removing them; doing so loses Ext+Z
+      undo in VS Code (Ctrl+Z stays).
 - [ ] [M] Use Hyper (ISO key) more: non-critical shortcuts in emacs, VS Code,
       sway, maybe zsh/foot. ISO-only, so never for anything an ANSI keyboard
       (notebook) needs. Check first what Electron makes of Mod3
@@ -370,10 +394,29 @@ already does it.
 - [x] [M] Show which level is selected: `bin/sway-focus-path`, a waybar module
       in place of `sway/window` (2026-12-01), see
       `docs/reference/sway-window-management.md`.
-- [ ] [S] Only if `mod+a`/`mod+Shift+a` plus the path in the bar still means too
-      many key presses: a separate `mod+Alt+a` mode to jump to a level (`c`
+- [ ] [M] Trial of the WASD shortcut set (since 2026-12-05): directions on
+      `a w r s` (QWERTY keycaps A W S D), `mod` = selection and structure,
+      `mod+Alt` = the window, arrows (also Extend n/e/i/u) = new split level.
+      Key map and rationale: `docs/reference/sway-window-management.md`.
+      Decide after some weeks of use; adjust whatever does not stick.
+      - [ ] Check on real keys: `--to-code` letter bindings (also in the QWERTY
+            group via Scroll_Lock), `mod+Left` etc. via Extend+R+N (rollover
+            of five held keys).
+      - [ ] Port to `home/.config/sway/wslg/config` (own direction variables,
+            mode-based) and AutoHotkey on Windows (`~/git/AutoHotkey`), so the
+            muscle memory is the same on both.
+      - Dropped with the set: `mod+h`/`mod+v` (layout splith/splitv),
+        `mod+Shift+h`/`mod+Shift+v`/`mod+Shift+u`, `mod+Alt+z`, `mod+Alt+t`,
+        `mod+Shift+b`, `mod+p`, `mod+Shift+s` (stacking), all arrow-key
+        duplicates of the letter directions. Geometry save/restore moved into
+        the `mod+x` mode (`g`/`G`), border to `mod+Alt+b`.
+      - Free for later: `mod+w`/`mod+r` (+Shift), `mod+q`, `mod+g`,
+        `mod+Shift+<arrow>`, `mod+Alt+d`. `mod+Shift+r` stays free on purpose:
+        the MX Mechanical's Fn+F8 sends it when Solaar's divert is lost.
+- [ ] [S] Only if `mod+f`/`mod+Shift+f` plus the path in the bar still means too
+      many key presses: a separate mode (e.g. on the free `mod+q`) to jump to a level (`c`
       window, `t` topmost container, `d` desktop/workspace, digits per level).
-      Not `mod+a` itself as a mode: only a mode's own bindings work inside it.
+      Not `mod+f` itself as a mode: only a mode's own bindings work inside it.
 - [ ] [M] `bin/sway-layout` — snapshot/restore the container tree of
       **already-running** windows: workspace, nesting, `tabbed`/`stacked`, order,
       split ratios. Never relaunches anything, so `con_id` matching is exact

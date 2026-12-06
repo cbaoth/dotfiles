@@ -237,7 +237,8 @@ cl::func_caller() {
 
 # {{{ = PRINT FUNCTONS =======================================================
 # print command array adding quotes as needed
-# usage: cl::p_cmd CMD_ARRAY..
+# usage: cl::p_cmd [-t|--timestamp] [--] CMD_ARRAY..
+# Note: CMD_ARRAY must not start with -t, --timestamp, or -- without using [--]
 # example:
 #   # instead of the basic scenario in which quotes are lost:
 #   _grep=(grep -i -E "^[0-9]+ foo")
@@ -247,21 +248,120 @@ cl::func_caller() {
 #   echo "> $(cl::p_cmd "${_grep[@]})"
 #   > grep -i -E "^[0-9]+ foo"
 cl::p_cmd() {
+  local timestamp=""
+  case "${1:-}" in
+    -t|--timestamp)
+      timestamp="${CL_TIMESTAMP_FORMAT:+$(date +"${CL_TIMESTAMP_FORMAT}")}"
+      shift
+      ;;
+  esac
+  [[ "${1:-}" == "--" ]] && shift
+
   local cmd=("$@")
-  local output=""  # Initialize an empty string for the output
+  local output=""
 
   for arg in "${cmd[@]}"; do
-    # Check if the argument requires quoting
     # shellcheck disable=SC1003
     if [[ $arg =~ '[ |&;()<>*?"\`$\\'"'"']' ]]; then
-      output+="\"$arg\" "  # Append the quoted argument and a space
+      output+="\"$arg\" "
     else
-      output+="$arg "  # Append the non-quoted argument and a space
+      output+="$arg "
     fi
   done
 
-  # Trim the trailing space and echo the result
-  echo "${output% }"
+  echo "${timestamp:+${timestamp} }${output% }"
+}
+
+# print and exec command array adding quotes to command line output as needed
+# usage: cl::p_exec [-t|--timestamp] [--] CMD_ARRAY..
+# Note: CMD_ARRAY must not start with -t, --timestamp, or -- without using [--]
+cl::p_exec() {
+  local timestamp=""
+  case "${1:-}" in
+    -t|--timestamp)
+      timestamp="${CL_TIMESTAMP_FORMAT:+$(date +"${CL_TIMESTAMP_FORMAT}")}"
+      shift
+      ;;
+  esac
+  [[ "${1:-}" == "--" ]] && shift
+
+  local cmd=("$@")
+  echo "${timestamp:+${timestamp} }> $(cl::p_cmd -- "${cmd[@]}")"
+  "${cmd[@]}"
+}
+
+# join stdin lines into a single line, escaping \r and NUL bytes
+# usage: cl::join_lines [-s SEP] [-m MAX] [-e SUFFIX] [-n]
+#   -s, --sep SEP         separator inserted between lines (default: literal \n)
+#   -m, --max MAX         max output bytes; 0 = no limit (default: 0)
+#   -e, --ellipsis SUFFIX appended only when truncated; counts toward MAX (default: ...)
+#   -n, --no-newline      suppress the trailing newline
+# \r and NUL bytes in input are escaped as \r and \x00 in output.
+# truncation is byte-exact (not character-based); requires perl.
+# example:
+#   some_cmd |& cl::join_lines -m 256
+#   printf "line1\nline2\nline3\n" | cl::join_lines -s " | "
+cl::join_lines() {
+  local sep='\n'
+  local -i max=0
+  local suffix='...'
+  local -i no_newline=0
+  local usg="cl::join_lines [-s SEP] [-m MAX] [-e SUFFIX] [-n]"
+
+  while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+      -s|--sep)
+        [[ $# -lt 2 ]] && { cl::p_usg "$usg"; return 1; }
+        sep="$2"; shift 2 ;;
+      -m|--max)
+        if [[ $# -lt 2 ]] || [[ ! "$2" =~ ^[0-9]+$ ]]; then
+          cl::p_usg "$usg"; return 1
+        fi
+        max="$2"; shift 2 ;;
+      -e|--ellipsis)
+        [[ $# -lt 2 ]] && { cl::p_usg "$usg"; return 1; }
+        suffix="$2"; shift 2 ;;
+      -n|--no-newline)
+        no_newline=1; shift ;;
+      --)
+        shift; break ;;
+      *)
+        cl::p_usg "$usg"; return 1 ;;
+    esac
+  done
+
+  if [[ $# -gt 0 ]]; then
+    cl::p_usg "$usg"; return 1
+  fi
+
+  perl -e '
+    use bytes;
+    binmode STDIN;
+    binmode STDOUT;
+    my ($sep, $max, $suffix, $no_nl) = @ARGV;
+    $max += 0;
+    my $limit = $max > 0 ? $max - length($suffix) : -1;
+    $limit = 0 if $max > 0 && $limit < 0;
+    my ($buf, $first, $truncated) = ("", 1, 0);
+    while (!$truncated && defined(my $line = <STDIN>)) {
+      chomp $line;
+      $line =~ s/\r/\\r/g;
+      $line =~ s/\x00/\\x00/g;
+      my $chunk = $first ? $line : ($sep . $line);
+      $first = 0;
+      if ($max > 0 && length($buf) + length($chunk) > $limit) {
+        my $room = $limit - length($buf);
+        $buf .= substr($chunk, 0, $room) if $room > 0;
+        $truncated = 1;
+      } else {
+        $buf .= $chunk;
+      }
+    }
+    1 while <STDIN>;
+    print $buf;
+    print $suffix if $truncated;
+    print "\n" unless $no_nl;
+  ' -- "$sep" "$max" "$suffix" "$no_newline"
 }
 
 # print usage in format: "Usage: USAGE.."
