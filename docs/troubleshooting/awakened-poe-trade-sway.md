@@ -500,6 +500,10 @@ Findings (watchdog census + bridge journal):
 - After the reboot sway logged `incoming.c:465 convert selection failed`
   (X11 → Wayland direction) at the leak, plus 64k `Failed to get window
   property`.
+- The 14:37 hard freeze (fresh sway after a reboot) had only VS Code and a
+  foot terminal running besides XnView (plus the bridge). `xlsclients` listed
+  XnView as the **only** X11 client, so VS Code ran natively on Wayland: no
+  Firefox, Steam, game or APT involved.
 - Earlier leaks (11-18, 12-05 13:18) happened with the bridge stopped, so it
   is at most a trigger that makes the race likely, not the only path.
 
