@@ -172,8 +172,9 @@ on `` ` ``; `custom(extend)` voids levels 5–8 to keep the key free.
    combos into a `CapsLock …` chord; write the binding in the JSON instead.
 6. **zsh has no bindings for Shift+arrows or F-keys**, so Ext+S+N prints `D`
    and Ext+5 a `~` — same as the real keys; not an Extend problem.
-7. **Windows parity:** `Extend.ahk` still defaults to tap = Backspace. Set
-   `EXT_TAP := ""` there for identical muscle memory.
+7. **Windows parity:** `Extend.ahk` has no tap action (`EXT_TAP := ""`) and Ext+R is
+   Super, as here (2026-12-07). Left over: the Windows side still has working
+   mouse keys (wheel up, pointer, clicks), unused on linux.
 
 ## Validation
 

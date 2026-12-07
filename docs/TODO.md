@@ -352,7 +352,7 @@ smoke test: [`docs/setup/extend-layer.md`](setup/extend-layer.md). The ideas
 below wait until the trial has settled.
 
 - [ ] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
-- [ ] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk`
+- [x] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk` (done, 2026-12-07)
 - [ ] [M] Re-map the keys that are dead on Wayland (mouse keys, Ext+Z/X/C/V
       only send `Undo`/`XF86Copy`… keysyms) to something useful. Mouse
       movement, wheel and probably clicks can all go (user, 2026-12-05). First
