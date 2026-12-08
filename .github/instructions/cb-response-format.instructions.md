@@ -13,7 +13,18 @@ it works when acted on top to bottom, and can be recovered from its last
 section alone.
 
 Scope: replies to the human user. This does not apply to files you write,
-commit messages, or reports returned to another agent.
+commit messages, or reports returned to another agent, except the *Language*
+rule below, which covers all of them.
+
+## Language
+
+- Everything written to a file is **English**: code, comments, docs, notes,
+  commit messages, plans, handovers and other session artifacts, tracked by
+  git or not. Only deviate when the user asks for a specific file to be in
+  another language.
+- Chat replies follow the language the user writes in.
+- Quoting the user verbatim is fine; translate only when the quote is not the
+  point.
 
 ## Order: no condition after the step it affects
 
