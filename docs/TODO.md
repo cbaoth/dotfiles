@@ -355,6 +355,13 @@ below wait until the trial has settled.
       real Ctrl+Z/X/C/V, no CapsLock in VS Code, Extend in XWayland/TTY and
       under QWERTY, `custom(basic)` retired. motoko first, then puppet.
       Handover: [`docs/setup/extend-keyd-migration.md`](setup/extend-keyd-migration.md).
+- [ ] [M] **AltGr dead-key layer review** (both systems): list what stock
+      `us(colemak)` and the Windows Colemak layout put on AltGr / AltGr+Shift,
+      keep what is used (ä ö ü ß), re-map the rest to useful text/code symbols.
+      Input: DreymaR's Colemak[eD] dead keys. Align positions with Windows:
+      the arrows are AltGr+. , m / AltGr+Shift (→ ← ↔ ⇒ ⇐ ⇔) in AutoHotkey but
+      only on level 4 here (AltGr+Shift+. , m k), which reads as "missing".
+      Same item in `~/git/AutoHotkey/Docs/TODO.md`.
 
 - [ ] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
 - [x] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk` (done, 2026-12-07)
