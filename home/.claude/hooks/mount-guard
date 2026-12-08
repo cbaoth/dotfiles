@@ -159,12 +159,58 @@ recursive_tool() {
   printf '%s' "${found}"
 }
 
+# Drops shell comments: from a `#` that starts a word outside quotes to the end
+# of its line. Comments never run, and prose in them ("tree order (left to
+# right / top …)" in a heredoc) otherwise reads as `tree /`. Quote state is
+# tracked per line only, on purpose: heredoc text is not parsed, and an
+# apostrophe in it ("don't") must not leave later lines looking unquoted, which
+# would strip a quoted '#…' word and hide the paths after it. A misjudged line
+# keeps its comment, which costs at most an extra prompt.
+strip_comments() {
+  local -r word_start=$' \t;&|()<>'
+  local line c prev quote out=""
+  local -i i n
+  local -a lines=()
+  mapfile -t lines <<< "$1"
+  for line in "${lines[@]}"; do
+    if [[ "${line}" == *'#'* ]]; then
+      quote="" prev=" "
+      for ((i = 0, n = ${#line}; i < n; i++)); do
+        c="${line:i:1}"
+        if [[ -n "${quote}" ]]; then
+          if [[ "${quote}" == '"' && "${c}" == "\\" ]]; then
+            i+=1 c="x"
+          elif [[ "${c}" == "${quote}" ]]; then
+            quote=""
+          fi
+        else
+          case "${c}" in
+            "\\") i+=1 c="x" ;;
+            "'" | '"') quote="${c}" ;;
+            '#')
+              if [[ "${word_start}" == *"${prev}"* ]]; then
+                line="${line:0:i}"
+                break
+              fi
+              ;;
+          esac
+        fi
+        prev="${c}"
+      done
+    fi
+    out+="${line}"$'\n'
+  done
+  printf '%s' "${out}"
+}
+
 # The command is split into segments at ; && || | & and newlines, and the
 # crawl-root test applies per segment: `cd ~ && find dotfiles` names ~ only in
 # the `cd`, and the find runs in ~/dotfiles. A `cd` is followed, so
 # `cd ~ && find .` (or a find with no existing path operand) still asks.
 check_bash() {
-  local -r cmd="$1" start_dir="$2"
+  local cmd start_dir="$2"
+  cmd="$(strip_comments "$1")"
+  readonly cmd start_dir
   local -a words=() segments=()
   local w base sanitized seg recursive root dir="${start_dir}" target operand_ok
 

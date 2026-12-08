@@ -235,7 +235,11 @@ parsing it, so a variable gets past it, and any mention of a guarded path
 crawl test runs per command segment (`;`, `&&`, `|`, …) and tracks a
 literal `cd`, so `cd ~ && find dotfiles` passes while `cd ~ && find .`
 asks; and an existing path is resolved once (`readlink -f`), so a symlink
-into a guarded root (`~/Downloads` in a PRoot) asks too.
+into a guarded root (`~/Downloads` in a PRoot) asks too. Shell comments are
+dropped first (a `#` starting a word outside quotes, to the end of the line):
+prose in a heredoc such as `tree order (left to right / top …)` otherwise
+read as `tree /`. Quotes are tracked per line, so an apostrophe in heredoc
+text cannot hide code on later lines. Tests: `tests/test_mount_guard.py`.
 
 **In a PRoot** (DroidDeck) the Android shared storage is guarded instead
 (`/storage`, `~/Storage`, which `~/Downloads` and `~/Documents` link into),
