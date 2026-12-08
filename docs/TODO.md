@@ -351,6 +351,11 @@ Extend1 is the default layout group (`custom(extend)`, 2026-10-24); design, limi
 smoke test: [`docs/setup/extend-layer.md`](setup/extend-layer.md). The ideas
 below wait until the trial has settled.
 
+- [ ] [L] **Move Extend to keyd** (decided 2026-12-08): a/r/s/t repeat back,
+      real Ctrl+Z/X/C/V, no CapsLock in VS Code, Extend in XWayland/TTY and
+      under QWERTY, `custom(basic)` retired. motoko first, then puppet.
+      Handover: [`docs/setup/extend-keyd-migration.md`](setup/extend-keyd-migration.md).
+
 - [ ] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
 - [x] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk` (done, 2026-12-07)
 - [ ] [M] Re-map the keys that are dead on Wayland (mouse keys, Ext+Z/X/C/V

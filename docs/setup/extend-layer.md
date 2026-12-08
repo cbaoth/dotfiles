@@ -4,7 +4,7 @@ hosts: [motoko, puppet]
 status: open
 revisit: 2026-11
 tags: [keyboard, xkb, colemak, extend, sway, layers, autohotkey]
-updated: 2026-12-05
+updated: 2026-12-08
 ---
 
 # Extend layer
@@ -12,6 +12,11 @@ updated: 2026-12-05
 DreymaR's *Extend* layer: hold CapsLock for a navigation / editing layer with
 home-row modifiers. Implemented as pure XKB data, no daemon. On trial as the
 default (first) layout group; `status: open` until it is decided whether it stays.
+
+**Migration pending (2026-12-08):** Extend moves to keyd (evdev), XKB keeps
+only layout, AltGr and Hyper. Decisions, target map and plan:
+[extend-keyd-migration.md](extend-keyd-migration.md). This note describes the
+current XKB implementation until that is done.
 
 Upstream: <https://dreymar.colemak.org/layers-extend.html>
 
@@ -139,7 +144,11 @@ on `` ` ``; `custom(extend)` voids levels 5–8 to keep the key free.
 - `extend(lv5_fk)` — media keys on F1–F12. Eats `Ctrl+Alt+F#` and collides with
   the `$altgr+F#` sway bindings.
 - `extend(lv5_sk)` — Extend on Backspace/Enter; flaky in some toolkits.
-- `extend(lv7)` — Extend2, numpad layer on Caps+AltGr. Only if Extend1 sticks.
+
+Extend2 (DreymaR's NumPad layer, **Caps+AltGr**) is *not* left out: there is
+no separate `lv7` variant, it is levels 7/8 of `extend(lv5)` and comes along
+with it. Confirmed working in foot/zsh (2026-12-08), but Shift is consumed on
+level 8 (arrow glyphs instead of Shift+key).
 
 ## Known limits
 
@@ -173,8 +182,9 @@ on `` ` ``; `custom(extend)` voids levels 5–8 to keep the key free.
 6. **zsh has no bindings for Shift+arrows or F-keys**, so Ext+S+N prints `D`
    and Ext+5 a `~` — same as the real keys; not an Extend problem.
 7. **Windows parity:** `Extend.ahk` has no tap action (`EXT_TAP := ""`) and Ext+R is
-   Super, as here (2026-12-07). Left over: the Windows side still has working
-   mouse keys (wheel up, pointer, clicks), unused on linux.
+   Super, as here (2026-12-07). Since 2026-12-08 it also has Extend2 (Caps+AltGr
+   NumPad, modifiers pass through) and Shift turns CapsLock off; its mouse keys
+   are gone (swallowed). Linux follows with the keyd migration.
 
 ## Validation
 
@@ -199,5 +209,7 @@ Smoke test in the Extend group, in order: `Caps+N/E/I/U` arrows → `Caps+T+N` w
 ## Open questions
 
 - Keep `basic` and `extend` side by side, or retire `basic` after the trial?
+  → Retire it (user, 2026-12-08), with the keyd migration.
 - Extend2 (`extend(lv7)`) — only after Extend1 has stuck.
+  → Already active as levels 7/8 of `extend(lv5)`; keyd takes it over.
 - Rearrange the dead keys (mouse, Z/X/C/V) to something useful on Wayland?
