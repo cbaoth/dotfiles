@@ -358,10 +358,23 @@ below wait until the trial has settled.
 - [ ] [M] **AltGr dead-key layer review** (both systems): list what stock
       `us(colemak)` and the Windows Colemak layout put on AltGr / AltGr+Shift,
       keep what is used (ä ö ü ß), re-map the rest to useful text/code symbols.
-      Input: DreymaR's Colemak[eD] dead keys. Align positions with Windows:
-      the arrows are AltGr+. , m / AltGr+Shift (→ ← ↔ ⇒ ⇐ ⇔) in AutoHotkey but
-      only on level 4 here (AltGr+Shift+. , m k), which reads as "missing".
+      Input: DreymaR's Colemak[eD] dead keys. Arrows (→ ← ⇒ ⇐): AutoHotkey
+      dropped its AltGr+. , m hotkeys for Compose on Ext-/ (2026-12-09, X11
+      sequences `- >` etc.), so the stock AltGr dead keys stay on both systems.
       Same item in `~/git/AutoHotkey/Docs/TODO.md`.
+- [ ] [S] **VS Code (personal, synced profile): make it AltGr-safe for
+      Windows**, checked and fixed on linux before the profile is ever used
+      there. Windows sends AltGr as LCtrl+RAlt, so AltGr+key fires
+      `ctrl+alt+key` bindings (found on the work host 2026-12-09: AltGr+S
+      gave PgDn instead of ß). Linux knows AltGr, so nothing shows here.
+      - Keep `keyboard.mapAltGrToCtrlAlt` at its default `false` (remove it
+        from user settings if set); with `true` AltGr *is* Ctrl+Alt.
+      - Review every `ctrl+alt+…` / `ctrl+shift+alt+…` user keybinding;
+        drop the ones Extend covers (page up/down: Ext+J/H). Note
+        `keybindings.json` syncs per platform by default
+        (`settingsSync.keybindingsPerPlatform`), so check both.
+      - Windows side (AutoHotkey) already sends ä ö ü ß as Unicode on AltGr,
+        so shortcuts cannot steal them in any app.
 
 - [ ] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
 - [x] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk` (done, 2026-12-07)
