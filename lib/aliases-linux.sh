@@ -98,6 +98,34 @@ alias midi-keyboard-output="aconnect \$(aconnect -i \
   || printf 'Unable to connect Keystation Midi 32 to FLUYID Synth\n' >&2"
 # }}} - MULTIMEDIA -----------------------------------------------------------
 
+# {{{ - SWAY -----------------------------------------------------------------
+# Reach a running sway from outside its session (TTY, SSH), where SWAYSOCK is
+# unset. Here, not in aliases-linux_desktop.sh: that file is not loaded on a TTY.
+
+# sway-sock: IPC sockets of running sway instances, newest first.
+sway-sock() {
+  local sock pid
+  while IFS= read -r sock; do
+    pid="${sock%.sock}"; pid="${pid##*.}"
+    kill -0 "${pid}" 2>/dev/null && printf '%s\n' "${sock}"
+  done < <(find "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" -maxdepth 1 -type s \
+             -name 'sway-ipc.*.sock' -printf '%T@ %p\n' 2>/dev/null \
+             | sort -rn | cut -d' ' -f2-)
+}
+
+# swaymsg-sock ARGS..: swaymsg with SWAYSOCK set to the newest running sway,
+# unless it already points to a live socket. E.g. from a TTY:
+# swaymsg-sock reload
+swaymsg-sock() {
+  local sock="${SWAYSOCK:-}"
+  if [[ ! -S "${sock}" ]]; then
+    sock="$(sway-sock | head -n 1)"
+    [[ -n "${sock}" ]] || { printf 'swaymsg-sock: no running sway found\n' >&2; return 1; }
+  fi
+  SWAYSOCK="${sock}" swaymsg "$@"
+}
+# }}} - SWAY -----------------------------------------------------------------
+
 # {{{ - MISC -----------------------------------------------------------------
 #alias incoming="xterm -fn edges -fb edges -T isdn-incoming -g 100x8+0-63 -e socket bateau 9444 &"
 # }}} - MISC -----------------------------------------------------------------
