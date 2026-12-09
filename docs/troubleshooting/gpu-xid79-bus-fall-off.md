@@ -4,7 +4,6 @@ hosts: [motoko]
 status: resolved
 tags: [nvidia, gpu, xid, power, pcie, bios, crash]
 updated: 2026-12-09
-automated_by: system-scripts/nvidia-power-limit/
 ---
 
 # Xid 79 — "GPU has fallen off the bus"
@@ -603,3 +602,8 @@ cap service is disabled (285 W default), and the GPU slot is back on PCIe
 **Auto** (since before 2026-12; still Auto after the BIOS 1.AAA update). The
 working fix was the cabling. `nvidia-smi` showing `pcie.link.gen.max = 4` says
 nothing about the slot setting: the card itself is Gen4.
+
+`system-scripts/nvidia-power-limit/` was removed from the repo on 2026-12-09
+(git history has it; the commands above refer to it). The installed copy on
+motoko (`/etc/systemd/system/nvidia-power-limit.service`, `/opt/bin/`,
+`/etc/nvidia-power-limit.conf`) is removed with a staged `ccrun` script.

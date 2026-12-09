@@ -102,6 +102,35 @@ this episode went without the usual BIOS reset and missing Wi-Fi (one sample).
 **If it hangs again on 1.AAA:** MCR Enabled is the first suspect; set it back
 to Auto or Disabled before trying EXPO off.
 
+1.AAA changelog (MSI, AGESA PI 1.3.0.1f Patch A): "additional POST codes have
+been added to improve visibility into memory training progress". A hang that
+still sits on one code (`10`) is then less likely to be slow training; a
+changing code is training. Note which.
+
+Web research 2026-12-09 (forum reports, not verified):
+
+- Never MCR Enabled with Power Down **Disabled**: reported as memory
+  corruption on reboot, said to be confirmed by AMD on Reddit. Power Down Auto
+  as set here is fine; one user on 1.3.0.1f set both explicitly to Enabled, in
+  OC settings *and* AMD CBS › UMC Common Options.
+- MSI X870E thread (overclock.net): training with MCR enabled often failed on
+  **reboot** while sleep and running were fine. Matches this hang.
+- One MSI X870E user found 1.3.0.1f Patch A unstable and went back to 1.3.0.1b.
+- Level1Techs: MCR amplifies existing training problems rather than causing
+  them; test EXPO off and memtest.
+
+Plan (user, 2026-12-09): keep the settings and watch. On a hang also note the
+uptime before the reboot: `journalctl --list-boots` (first and last entry of
+the previous boot) shows it afterwards, so only method and outcome need
+writing down. A repeated-reboot test session is not planned: the hang came
+about every other week, mostly after long uptimes with nightly suspend, which a
+session of fresh reboots does not reproduce.
+
+Sources: [TechPowerUp, AGESA 1.3.0.1f](https://www.techpowerup.com/forums/threads/agesa-pi-1-3-0-1f-patch-a-updated.355493/),
+[TechPowerUp, MCR](https://www.techpowerup.com/forums/threads/am5-boot-times-improve-radically-with-memory-context-restore-enabled.322285/),
+[overclock.net MSI X870E](https://www.overclock.net/threads/msi-x870e-x870-meg-mpg-mag-overclocking-discussion-thread.1812293/page-39),
+[Level1Techs](https://forum.level1techs.com/t/9950x3d-and-tomahawk-x870e-with-ddr56000-restart-hang-ups-sometimes/228029).
+
 ## Recovery
 
 1. PSU rocker off, or smartplug off with the board LEDs dark.
