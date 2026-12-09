@@ -30,9 +30,9 @@ output * bg #000000 solid_color
 # Same layouts as the desktop (config.d/10-output-input.conf). WSLg forwards
 # scancodes, so the Windows layout does not matter here.
 input "type:keyboard" {
-    xkb_layout  "custom,custom,custom"
-    xkb_variant "extend,basic,qwerty"
-    xkb_options numpad:mac
+    xkb_layout  "custom,custom"
+    xkb_variant "basic,qwerty"
+    xkb_options numpad:mac,shift:breaks_caps
     # WSLg already repeats held keys (release/press pairs); a second repeat
     # in sway doubles key presses and re-fires bindings.
     repeat_rate  0

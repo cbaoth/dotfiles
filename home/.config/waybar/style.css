@@ -357,8 +357,8 @@ button:hover {
 
 /****************************************************************************
   Custom module 'kbd-layout' (bin/kbd-layout-toggle waybar)
-    .default     = Colemak + Extend                dim
-    .alternate   = any other group: shortcuts sit on other keys, so a habit
+    .default     = Colemak                         dim
+    .alternate   = QWERTY: shortcuts sit on other keys, so a habit
                    can trigger something destructive. Highlighted.
  ****************************************************************************/
 #custom-kbd-layout {

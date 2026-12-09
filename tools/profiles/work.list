@@ -49,7 +49,6 @@ home/.config/aria2/aria2.conf
 # See docs/setup/sway-wslg.md.
 home/.config/sway/wslg/config
 home/.config/xkb/symbols/custom
-home/.config/xkb/symbols/extend
 bin/sway-wslg
 bin/sway-wslg-clipboard
 # }}} - sway in WSLg ---------------------------------------------------------

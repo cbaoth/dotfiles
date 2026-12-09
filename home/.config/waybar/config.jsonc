@@ -219,8 +219,8 @@
     },
 
     // Active keyboard layout group (bin/kbd-layout-toggle, event driven):
-    // neutral for the default (Colemak + Extend), highlighted otherwise, since
-    // shortcuts then sit on other keys. Click cycles the groups.
+    // neutral for the default (Colemak), highlighted for QWERTY, since
+    // shortcuts then sit on other keys. Click toggles the groups.
     "custom/kbd-layout": {
         "exec": "kbd-layout-toggle waybar",
         "return-type": "json",

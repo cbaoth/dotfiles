@@ -4,9 +4,9 @@
 # code: language=bash insertSpaces=true tabSize=2
 # shellcheck shell=bash
 #
-# Cycle keyboard layout (Extend → Colemak → QWERTY) for both Wayland and XWayland.
+# Toggle keyboard layout (Colemak ↔ QWERTY) for both Wayland and XWayland.
 #
-# Usage: kbd-layout-toggle         switch to the next layout group
+# Usage: kbd-layout-toggle         switch to the other layout group
 #        kbd-layout-toggle reset   back to the first (default) group, no OSD
 #        kbd-layout-toggle sync    re-apply the XWayland map (exec_always)
 #        kbd-layout-toggle waybar  stream the active group as waybar JSON
@@ -21,9 +21,10 @@
 # changes to its X11 clients (Wine/Proton games, legacy X11 apps).
 #
 # The X server cannot load ~/.config/xkb/symbols/custom, so X11 clients get the
-# nearest stock equivalent: Colemak or US with CapsLock → Ctrl (ctrl:nocaps,
-# mirroring custom(mods)). The Extend group maps to plain Colemak there, i.e.
-# Extend does not work in X11 apps.
+# nearest stock equivalent: Colemak or US with CapsLock dead (caps:none, as in
+# custom(mods)). Extend works in X11 apps too, keyd sends real keys; only its
+# spare keycodes (Compose on Ext+/, CapsLock on Ext+Esc, `:` on Ext2+\) are
+# unmapped there.
 
 active_layout() {
   swaymsg -t get_inputs \
@@ -32,7 +33,7 @@ active_layout() {
 
 # Sync the XWayland X11 keyboard map to match the active Wayland layout.
 sync_x11() {
-  local -ra opts=(-option "" -option ctrl:nocaps)
+  local -ra opts=(-option "" -option caps:none -option numpad:mac)
   if [[ "$(active_layout xkb_active_layout_name)" == *"QWERTY"* ]]; then
     DISPLAY=:0 setxkbmap -layout us "${opts[@]}"
   else
@@ -56,8 +57,7 @@ waybar_line() {
     | max_by(.xkb_active_layout_index)
     | if . == null then {text: ""} else
         .xkb_active_layout_name as $name
-        | (if $name | test("Extend") then "EXT"
-           elif $name | test("Colemak") then "CMK"
+        | (if $name | test("Colemak") then "CMK"
            elif $name | test("QWERTY") then "QWE"
            else $name end) as $short
         | {text: "\udb80\udf0c \($short)",
