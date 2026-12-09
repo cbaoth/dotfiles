@@ -3,7 +3,7 @@ title: No boot after a BIOS change — POST 0d, CPU + DRAM LEDs (motoko)
 hosts: [motoko]
 status: resolved
 tags: [am5, bios, memory, ddr5, expo, boot, msi]
-updated: 2026-07-13
+updated: 2026-12-09
 ---
 
 # AM5 boot hang after a BIOS change (POST 0d, CPU red + DRAM yellow)
@@ -85,3 +85,10 @@ sudo dmidecode -t memory | grep -i "configured memory speed"   # 6000 MT/s => EX
 ```
 
 Confirmed good after the reset: 32 threads, 6000 MT/s.
+
+## 2026-12-09: MCR enabled again
+
+On BIOS 1.AAA, Memory Context Restore is **Enabled** again on purpose, with
+the training prompt on, DRAM Power Down at Auto. Recorded in
+[am5-reboot-hang-post-10.md](am5-reboot-hang-post-10.md). The advice above
+still applies if this hang returns.

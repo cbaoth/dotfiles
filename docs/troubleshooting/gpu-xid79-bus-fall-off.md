@@ -1,14 +1,17 @@
 ---
 title: Hard crash while gaming — Xid 79, GPU falls off the PCIe bus (motoko)
 hosts: [motoko]
-status: open
-revisit: after the next gaming session (two-cable rail split + 250 W cap active)
+status: resolved
 tags: [nvidia, gpu, xid, power, pcie, bios, crash]
-updated: 2026-07-13
+updated: 2026-12-09
 automated_by: system-scripts/nvidia-power-limit/
 ---
 
 # Xid 79 — "GPU has fallen off the bus"
+
+**Resolved (confirmed 2026-12-09):** the cause was the GPU on a single
+overloaded 12V rail; the two-cable rewiring (2026-07-13) fixed it. See
+*Status 2026-12-09* at the end. The text below is the investigation.
 
 **Status: under test.** A likely culprit was found 2026-07-12: the GPU was wired
 onto a **single, overloaded 12V rail** (PCIe 3 = 12V4), against the PSU manual's
@@ -591,3 +594,12 @@ journalctl -b -1 --no-pager | grep -iE "Xid|fallen off"
   else is now surfacing. That is a different investigation.
 - **No crash** → keep playing before declaring victory. This fault is
   load-dependent and intermittent; one good session is weak evidence.
+
+## Status 2026-12-09
+
+From the user: no Xid 79 or similar crash since the two-cable rewiring, in
+games or ComfyUI. The mitigations were rolled back step by step: the 250 W
+cap service is disabled (285 W default), and the GPU slot is back on PCIe
+**Auto** (since before 2026-12; still Auto after the BIOS 1.AAA update). The
+working fix was the cabling. `nvidia-smi` showing `pcie.link.gen.max = 4` says
+nothing about the slot setting: the card itself is Gen4.

@@ -3,7 +3,7 @@ title: Wi-Fi (ath12k) gone after suspend or after a crash (motoko)
 hosts: [motoko]
 status: workaround
 tags: [wifi, ath12k, qualcomm, suspend, resume, cold-boot, pcie, kernel]
-updated: 2026-11-18
+updated: 2026-12-09
 automated_by: setup/modules/57-wifi-resume.sh
 revisit: 2026-12-01
 ---
@@ -70,6 +70,9 @@ dark). Renaming an Alexa device silently breaks the voice command.
 whether `lspci` shows `0e:00.0` right after the cold boot. If it keeps happening
 without a crash: reseat the module in its M.2 E-key slot, try BIOS Fast Boot
 off, and look for a BIOS newer than 1.AA7.
+
+**2026-12-09:** BIOS 1.AAA (7E49v1AAA, 2026-11-16) flashed. First boot after
+it: `0e:00.0` present. Whether it changes either mode is open.
 
 ## Mode A: after suspend (2026-10-20)
 
