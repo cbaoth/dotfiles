@@ -35,6 +35,20 @@ if [[ "${scale}" != "1" && "${scale}" != "1.0" && "${scale}" != "1.00" ]]; then
   export QT_SCALE_FACTOR
 fi
 
+# `screen` without -n means "the screen under the cursor", which flameshot
+# 14.0 cannot find on Sway: it logs "Screenshot aborted." and saves nothing
+# (2026-12-01; `screen -n 0` works). Pass the focused output's index among
+# the active outputs instead, unless the caller already chose a screen.
+if [[ "${1:-}" == screen && " $* " != *" -n "* && " $* " != *" --number "* ]]; then
+  declare screen_no
+  screen_no="$(swaymsg -t get_outputs -r 2>/dev/null \
+    | jq -r '[.[] | select(.active)] | (map(.focused) | index(true)) // 0' 2>/dev/null)" \
+    || screen_no=0
+  [[ "${screen_no}" =~ ^[0-9]+$ ]] || screen_no=0
+  shift
+  set -- screen -n "${screen_no}" "$@"
+fi
+
 # {{{ - Restore fullscreen after `gui` ---------------------------------------
 # The `gui` capture window goes fullscreen, and Sway allows one fullscreen
 # window per workspace, so a fullscreen game underneath drops to its windowed
