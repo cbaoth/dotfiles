@@ -355,14 +355,36 @@ Why each was dropped, plus the Super/Mod4 and VS Code dead ends:
 
 ## Keyboard — Extend layer & Hyper (trial started 2026-10-23)
 
-Extend1 is the default layout group (`custom(extend)`, 2026-10-24); design, limits and
-smoke test: [`docs/setup/extend-layer.md`](setup/extend-layer.md). The ideas
-below wait until the trial has settled.
+Extend runs on keyd since 2026-12-09 (before: XKB `custom(extend)`, from
+2026-10-24); design, maps, limits and smoke test:
+[`docs/setup/extend-layer.md`](setup/extend-layer.md).
 
-- [ ] [L] **Move Extend to keyd** (decided 2026-12-08): a/r/s/t repeat back,
-      real Ctrl+Z/X/C/V, no CapsLock in VS Code, Extend in XWayland/TTY and
-      under QWERTY, `custom(basic)` retired. motoko first, then puppet.
-      Handover: [`docs/setup/extend-keyd-migration.md`](setup/extend-keyd-migration.md).
+- [x] [L] **Move Extend to keyd** (decided 2026-12-08, done on motoko
+      2026-12-09): a/r/s/t repeat, real Ctrl+Z/X/C/V, no CapsLock in VS
+      Code, Extend in XWayland/TTY and under QWERTY, `custom(basic)` is plain
+      Colemak, two groups.
+- [ ] [S] keyd on puppet: add the internal keyboard's ID to `[ids]` in
+      `setup/files/keyd/extend.conf`, then `system-setup 45-keyd` and
+      `swaymsg reload` back to back (see *Setup* in extend-layer.md).
+- [ ] [S] After keyd: Ext+Z/X/C/V are real Ctrl+Z/X/C/V, so in a terminal
+      (foot) Ext+C is SIGINT, Ext+Z suspends, Ext+V does not paste. Accepted
+      for now (rarely used, user 2026-12-08). Possible fix: a sway focus-event
+      script that rebinds these keys per app via `keyd.rvaiya bind` (e.g. foot:
+      C-S-c / C-S-v). Needs access to the keyd socket, which is root-equivalent,
+      so only if it becomes a real problem.
+- [ ] [S] VS Code (linux): Compose (Ext+`/`, `Multi_key`) does nothing in
+      the editor: Ext+`/` `- >` types `->`. Works in other apps and in VS
+      Code on Windows. Findings 2026-12-09: VS Code runs native Wayland
+      (`--ozone-platform=wayland`, no `--enable-wayland-ime`). Before keyd
+      the shortcut recorder showed Ext+`/` as "`capslock` chord to
+      `keyincomposition`"; with keyd it records nothing (Ext is no longer
+      CapsLock, `<I149>` has no DOM key code). Tried without effect
+      (2026-12-09, VS Code killed first, after a full upgrade):
+      `code --enable-wayland-ime --wayland-text-input-version=3` (both flags
+      reach Electron). Probably needs an input method (fcitx5/ibus) for
+      text-input-v3; unconfirmed. Ext+`'` sends the `compose` keycode (Menu),
+      not Multi_key, so it is no workaround. XWayland (`--ozone-platform=x11`) would not help: the stock X11 keymap
+      from `kbd-layout-toggle` leaves `<I149>` unmapped.
 - [ ] [M] **AltGr dead-key layer review** (both systems): list what stock
       `us(colemak)` and the Windows Colemak layout put on AltGr / AltGr+Shift,
       keep what is used (ä ö ü ß), re-map the rest to useful text/code symbols.
@@ -374,9 +396,11 @@ below wait until the trial has settled.
       Windows**, checked and fixed on linux before the profile is ever used
       there. Windows sends AltGr as LCtrl+RAlt, so AltGr+key fires
       `ctrl+alt+key` bindings (found on the work host 2026-12-09: AltGr+S
-      gave PgDn instead of ß). Linux knows AltGr, so nothing shows here.
-      - Keep `keyboard.mapAltGrToCtrlAlt` at its default `false` (remove it
-        from user settings if set); with `true` AltGr *is* Ctrl+Alt.
+      gave PgDn instead of ß).
+      - [x] `keyboard.mapAltGrToCtrlAlt: true` removed from user settings
+        (2026-12-09). It was active on linux too, despite being shown
+        dimmed: AltGr+A/S in the editor opened "Select Tab Group" / did
+        nothing instead of á/ß. Keep it at its default `false`.
       - Review every `ctrl+alt+…` / `ctrl+shift+alt+…` user keybinding;
         drop the ones Extend covers (page up/down: Ext+J/H). Note
         `keybindings.json` syncs per platform by default
@@ -384,19 +408,16 @@ below wait until the trial has settled.
       - Windows side (AutoHotkey) already sends ä ö ü ß as Unicode on AltGr,
         so shortcuts cannot steal them in any app.
 
-- [ ] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
+- [x] [S] Decide after a few weeks: keep Extend, retire `custom(basic)`, or both
+      → keep Extend, on keyd; `custom(basic)` is now the Colemak group (2026-12-09)
 - [x] [S] Windows parity: `EXT_TAP := ""` in `~/git/AutoHotkey/Incl/Extend.ahk` (done, 2026-12-07)
-- [ ] [M] Re-map the keys that are dead on Wayland (mouse keys, Ext+Z/X/C/V
-      only send `Undo`/`XF86Copy`… keysyms) to something useful. Mouse
-      movement, wheel and probably clicks can all go (user, 2026-12-05). First
-      one done: Ext+R = Super (2026-12-05), so Ext + a r s t = Alt Super Shift
-      Ctrl on the home row.
+- [ ] [M] Re-map the swallowed Extend keys (W G D B K M , . and Ext+`;
+      mouse keys removed 2026-12-08, Ext+Z/X/C/V are real Ctrl+keys since
+      keyd) to something useful. Ext+R = Super (2026-12-05).
 - [ ] [M] Idea: a dedicated **mouse mode** instead of mouse keys on Extend,
       for the rare case without a working mouse: a toggle (sway mode or key)
       under which arrows move the pointer, PgUp/PgDn scroll and 1..n click
-      button n. Ext+` is free for it: upstream's `Pointer_EnableKeys` there is
-      an X11 MouseKeys toggle and is voided in `custom(extend)`, which is why
-      pressing it does nothing.
+      button n. Ext+` is free for it (`noop` in the keyd config).
 - [x] [S] VS Code: every Extend key failed on the first press while CapsLock
       was held. Cause: the `capslock z` chord bindings (Undo/Redo) made
       CapsLock a chord prefix. Disabled in `~/.config/Code/User/keybindings.json`

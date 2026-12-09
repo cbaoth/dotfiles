@@ -3,7 +3,7 @@ title: Sway setup
 hosts: [motoko, puppet]
 status: resolved
 tags: [sway, wayland, waybar, keepassxc, nvidia, tray, config, keyboard, modes, osd]
-updated: 2026-10-18
+updated: 2026-12-09
 automated_by: setup/modules/00-apt-base.sh
 ---
 
@@ -45,13 +45,16 @@ To read the effective config as one stream (e.g. to connect a `$variable` defini
 
 | Keys | Action |
 | ---- | ------ |
-| `Scroll_Lock` / `$mod+Insert` | Cycle Colemak + Extend → Colemak → QWERTY (`kbd-layout-toggle`); OSD on switch, waybar shows the active one (gold = not default). Also works on the lock screen; locking resets to the default |
+| `Scroll_Lock` / `$mod+Insert` | Toggle Colemak ↔ QWERTY (`kbd-layout-toggle`); OSD on switch, waybar shows the active one (gold = not default). Also works on the lock screen; locking resets to the default |
 | `$mod+y`, then a key | Same as `$hyper+<key>`, for keyboards without the ISO key |
 
-- **CapsLock = Ctrl** in all groups, built into `custom(mods)`; in the Extend
-  group it is the Extend key instead (see [extend-layer.md](extend-layer.md)).
-  NumLock is disabled to free Mod2 for Extend; `numpad:mac` keeps a keypad on
-  digits.
+- **CapsLock = Extend** (hold) in both groups, built by keyd from the
+  physical keyboard, see [extend-layer.md](extend-layer.md). In XKB
+  (`custom(mods)`) CapsLock is dead, so an un-grabbed keyboard or a stopped
+  keyd never types anything with it. `numpad:mac` keeps a keypad on digits,
+  `shift:breaks_caps` releases an accidental CapsLock (Ext+Esc).
+- **From a TTY** (sway on another VT, SWAYSOCK unset): `swaymsg-sock reload`,
+  `sway-sock` lists the sockets (`lib/aliases-linux.sh`).
 - **XWayland keeps its own keymap** (Wine/Proton games, legacy X11 apps): every layout
   change must go through `kbd-layout-toggle`, which also runs `setxkbmap` on
   `:0`. A bare `swaymsg … xkb_switch_layout` leaves X11 apps on the old layout;

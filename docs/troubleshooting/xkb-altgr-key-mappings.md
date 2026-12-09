@@ -3,7 +3,7 @@ title: AltGr key mappings in the custom Colemak layout (keyd, Super, VS Code)
 hosts: [all]
 status: resolved
 tags: [keyboard, xkb, colemak, sway, keyd, vscode, zsh]
-updated: 2026-08-15
+updated: 2026-12-09
 ---
 
 # AltGr key mappings in the custom Colemak layout
@@ -250,3 +250,28 @@ swaymsg reload                        # apply a layout change
 
 In zsh, `\e[3;9~` (rather than `\e[3~`) means a modifier was **not** consumed —
 the signature of the Super dead end above.
+
+## Retry 2026-12: keyd for the Extend layer (works)
+
+keyd came back on 2026-12-09, for a different job: DreymaR's Extend layer
+(hold CapsLock), which XKB alone could not do well (no repeat on the home-row
+modifiers, no real Ctrl+Z, VS Code saw CapsLock). Design and maps:
+[../setup/extend-layer.md](../setup/extend-layer.md). The 2026 failure modes
+above did not recur, because:
+
+- keyd emits only standard keycodes; sway applying `custom(...)` to its
+  virtual keyboard is now wanted, not a conflict. Glyphs (arrows) stay out of
+  keyd: they are Compose sequences.
+- `[ids]` lists one explicit ID with `k:` (keyboard nodes only), never `*`;
+  the USB fallback keyboard is never grabbed.
+- Tried with `bin/keyd-test` first: a root systemd timer restores `/etc/keyd`
+  after N seconds whatever happens in the session.
+
+New trap, seen while deploying: restarting keyd while sway still ran a config
+naming a removed XKB variant gave the new keyd virtual keyboard plain `us`
+(QWERTY, one group), so the layout toggle did nothing and the lock screen
+offered several layouts. A `swaymsg reload` from a TTY fixed it
+(`swaymsg-sock reload`, since SWAYSOCK is unset there).
+
+The AltGr+Shift arrows of this note are gone (2026-12-09): arrows are Compose
+sequences on Ext+`/` now (`- >`, `< -`, `= >`). AltGr+Delete = Insert stays.

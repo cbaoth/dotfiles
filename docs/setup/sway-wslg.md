@@ -3,7 +3,7 @@ title: sway nested in WSLg
 hosts: [wsl-work, motoko]
 status: open
 tags: [wsl, wslg, sway, wayland, windows, clipboard, keyboard]
-updated: 2026-11-18
+updated: 2026-12-09
 revisit: 2026-12
 automated_by: setup/modules/58-wslg-x11.sh
 ---
@@ -27,7 +27,7 @@ sway-wslg -s 2560x1400                             # detaches; log in ~/.local/s
 | `bin/sway-wslg` | Launcher: checks WSLg, sets env, starts sway with the WSLg config |
 | `bin/sway-wslg-clipboard` | Clipboard bridge sway ⇄ WSLg (started by the config) |
 | `home/.config/sway/wslg/config` | Standalone minimal config (not the desktop `config.d/`) |
-| `home/.config/xkb/symbols/{custom,extend}` | Same Colemak/Extend/Hyper layouts as the desktop |
+| `home/.config/xkb/symbols/custom` | Same Colemak/QWERTY/Hyper layouts as the desktop |
 
 All of it is in the `work` link profile (`tools/profiles/work.list`). Nothing
 in it is work-specific: the personal `wsl` / `full` profiles (e.g. motoko
@@ -76,9 +76,8 @@ booted into Windows) link it anyway.
   needs ISO released in between. Holding ISO cannot act as a real modifier:
   sway arms a `--release` binding on the press and drops it as soon as
   another key is pressed, so releasing ISO after ISO+key is invisible.
-- CapsLock never reached sway (wev), so the xkb Extend layer cannot work
-  nested. NumLock on the Windows side would arrive as locked Mod2, which the
-  custom layout uses for Extend: keep NumLock off.
+- CapsLock never reached sway (wev). Extend comes from keyd on the desktop,
+  which does not exist here; CapsLock is dead in the custom layout anyway.
 
 ## AutoHotkey
 
@@ -97,9 +96,9 @@ The Win+drag move hotkey is still useful for the sway window as a whole.
 
 - Clipboard bridge: tested standalone against a running sway, not yet from
   the WSLg config (`exec`) in a real session.
-- Colemak works. Extend (CapsLock) cannot work in sway itself; option: let
-  AutoHotkey's Extend layer stay active for `msrdc.exe` (it sends plain
-  navigation keys). AltGr umlauts untested.
+- Colemak works. Extend (CapsLock) cannot work in sway itself (no keyd in
+  WSLg); option: let AutoHotkey's Extend layer stay active for `msrdc.exe`
+  (it sends plain navigation keys). AltGr umlauts untested.
 - Win key as `$mod`: impossible nested (see *Keys*); the ISO hold mode
   replaces it.
 - sway's Windows window sometimes jumps to the foreground when switching to
