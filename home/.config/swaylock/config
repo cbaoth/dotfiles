@@ -1,0 +1,49 @@
+# swaylock configuration (read by bin/sway-lock's swaylock, CLI arguments win).
+# Colours are RRGGBB or RRGGBBAA without '#'. The values come from the waybar
+# palette (home/.config/waybar/style.css): fg, fg_dim, seg_active and the
+# info/notice/crit backgrounds.
+#
+# Concept: the ring is always neutral, because input is accepted in every state
+# (also while verifying and after a wrong password). The only colour is the
+# filled circle, and only in the three states that need attention:
+#   cleared (Esc)  gold     verifying  blue     wrong password  red
+# Typing highlights segments of the ring in white, backspace in dim grey. The
+# state colours of swaylock's defaults (green, blue, red rings and lines) are
+# deliberately all set to the same neutral values.
+
+# Indicator geometry and font
+indicator-radius=60
+indicator-thickness=8
+font-size=24
+
+# Neutral ring and separator line, in every state
+ring-color=5c6573
+ring-clear-color=5c6573
+ring-ver-color=5c6573
+ring-wrong-color=5c6573
+line-color=00000000
+line-clear-color=00000000
+line-ver-color=00000000
+line-wrong-color=00000000
+separator-color=000000
+
+# Typing feedback on the ring
+key-hl-color=ffffff
+bs-hl-color=8a93a0
+
+# Filled circle: transparent while idle or typing, state colour otherwise
+inside-color=00000000
+inside-clear-color=9a7d0acc
+inside-ver-color=2471a3cc
+inside-wrong-color=c0392bcc
+
+# Text
+text-color=d8dee9
+text-clear-color=ffffff
+text-ver-color=ffffff
+text-wrong-color=ffffff
+
+# Keyboard layout box
+layout-bg-color=00000000
+layout-border-color=3d4450
+layout-text-color=d8dee9
