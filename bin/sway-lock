@@ -19,10 +19,16 @@
 # only the swaylock password. unlock-secrets allows one waiter at a time, so the
 # after-resume hook and repeated locks do not stack.
 #
+# The keyboard layout goes back to the default group first: with another group
+# left active, the password fails for no visible reason. swaylock shows the
+# group in its indicator, and the layout toggle keys stay bound while locked
+# (--locked in 40-keybindings.conf).
+#
 # It also stops a running voice-note recording first, so every lock path (and
 # suspend, via before-sleep) ends one.
 #
-# Usage: sway-lock [SWAYLOCK_ARGS...]   (default: -c 000000; -f is always set)
+# Usage: sway-lock [SWAYLOCK_ARGS...]   (default: -c 000000; -f and the layout
+#        indicator options are always set)
 #
 # See also: bin/lock-secrets, bin/unlock-secrets,
 #   docs/troubleshooting/secret-stores-locked-after-resume.md
@@ -41,6 +47,9 @@ trap 'printf "\nINTERRUPT\n" >&2; exit 1' SIGINT SIGTERM
 
 # {{{ = CONSTANTS ============================================================
 declare -ra DEFAULT_ARGS=(-c 000000)
+# Always on: the indicator with the active keyboard layout, also while idle, so
+# a toggle on the lock screen is visible before typing anything.
+declare -ra LAYOUT_ARGS=(--show-keyboard-layout --indicator-idle-visible)
 # }}} = CONSTANTS ============================================================
 
 main() {
@@ -56,9 +65,12 @@ main() {
   # signalled first, within milliseconds.
   setsid -f "${SCRIPT_DIR}/voice-note" stop < /dev/null &> /dev/null
 
+  # Bounded: a hanging swaymsg must never keep the screen from locking.
+  timeout 2 "${SCRIPT_DIR}/kbd-layout-toggle" reset
+
   # -f: return once the lock surface is up, so callers can chain on it
   # (`sway-lock && systemctl suspend`, swayidle before-sleep).
-  swaylock -f "${args[@]}"
+  swaylock -f "${LAYOUT_ARGS[@]}" "${args[@]}"
   local -ri rc=$?
 
   # setsid -f: fully detached, so swayidle -w does not wait on it and it
