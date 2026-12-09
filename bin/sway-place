@@ -15,8 +15,12 @@
 # puts the usable origin at global y=H). Use --ignore-bars to anchor against
 # the full output instead, covering any bars (via `move absolute position`).
 #
-# Typical use is from a Sway `for_window` rule on a just-mapped, focused
-# floating window, or from a keybind acting on the focused window.
+# Typical use is from a keybind acting on the focused window, or from a Sway
+# `for_window` rule with --match. A rule must not rely on the focused window:
+# its `exec` runs asynchronously, and a window that maps without focus (app
+# autostart, browser extension waking KeePassXC, lock screen) is then missed --
+# another window gets moved and this one stays at `opacity 0`, invisible but
+# catching clicks. See docs/troubleshooting/sway-invisible-tray-popup.md
 
 # shellcheck disable=SC2155
 declare -r SCRIPT_FILE="${0##*/}"
@@ -73,6 +77,10 @@ Options:
   -y, --y-offset N    vertical offset in px   (+ = down)         [0]
   -g, --gap N         inset from each anchored edge in px        [0]
   -c, --con-id ID     target this container instead of focused
+  -m, --match NAME    target the newest floating window whose app_id or X11
+                      class contains NAME as a whole [ ._-]-delimited part
+                      (case-insensitive); other matches are only revealed
+                      (--opacity), so none stays hidden
   -o, --opacity V     after placing, set opacity to V (0.0-1.0), applied
                       atomically with the move; pair with a for_window
                       \`opacity 0\` to hide the window's spawn-point flash
@@ -92,6 +100,16 @@ Examples:
   ${SCRIPT_FILE} center
   ${SCRIPT_FILE} br --gap 12            # bottom-right with a 12px margin
 EOF
+}
+
+# Echo the ids of the floating windows matching NAME (see --match), newest first.
+match_windows() {
+  swaymsg -t get_tree | jq -r --arg name "$1" '
+    [ .. | objects | select(.type? == "floating_con")
+      | select((.app_id // .window_properties.class // "")
+               | test("(^|[ ._-])" + $name + "($|[ ._-])"; "i"))
+      | .id ]
+    | sort | reverse | .[]'
 }
 
 # Emit (tab-separated): tid tw th ww wh ox oy ow oh
@@ -126,6 +144,7 @@ resolve_geometry() {
 parse_args() {
   anchor=""
   con_id="-1"
+  match=""
   ignore_bars=0
   clamp_mode="full"
   dry_run=0
@@ -149,6 +168,9 @@ parse_args() {
       -c|--con-id)
         [[ $# -ge 2 ]] || { p_err "$1 requires a value"; exit 1; }
         con_id="$2"; _reveal_criteria="[con_id=$2] "; shift 2 ;;
+      -m|--match)
+        [[ $# -ge 2 ]] || { p_err "$1 requires a value"; exit 1; }
+        match="$2"; shift 2 ;;
       --min-visible)
         [[ $# -ge 2 ]] || { p_err "$1 requires a value"; exit 1; }
         min_visible="$2"; clamp_mode="partial"; shift 2 ;;
@@ -202,9 +224,27 @@ main() {
   # Numeric args stay plain strings until parse_args validates them; declaring
   # them -i here would arithmetic-evaluate bad input (e.g. "abc") on assignment
   # and, under `set -u`, fail before validation can report a clean error.
-  local anchor con_id clamp_mode x_off y_off gap min_visible opacity_val
+  local anchor con_id match clamp_mode x_off y_off gap min_visible opacity_val
   local -i ignore_bars dry_run
   parse_args "$@"
+
+  if [[ -n "${match}" ]]; then
+    local -a ids
+    mapfile -t ids < <(match_windows "${match}")
+    if (( ${#ids[@]} == 0 )); then
+      _reveal_on_exit=""   # nothing of ours to reveal, leave the focused window
+      p_err "no floating window matches '${match}'"
+      exit 1
+    fi
+    con_id="${ids[0]}"
+    _reveal_criteria="[con_id=${con_id}] "
+    if [[ -n "${opacity_val}" ]] && (( ! dry_run )); then
+      local id
+      for id in "${ids[@]:1}"; do
+        swaymsg "[con_id=${id}] opacity ${opacity_val}" > /dev/null || true
+      done
+    fi
+  fi
 
   local tid tw th ww wh ox oy ow oh
   IFS=$'\t' read -r tid tw th ww wh ox oy ow oh \
