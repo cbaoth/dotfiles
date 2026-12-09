@@ -38,6 +38,14 @@ Ideas and future tasks for improving the shell scripts in this repository.
 - [ ] [M] Build an inventory of repeated or diverging implementations (logging, output formatting, argument parsing)
 - [ ] [M] Define consolidation targets; migrate callers to `lib/commons.sh` or a shared loader where sensible
 - [ ] [M] Establish a ShellCheck cleanup baseline and iteratively reduce warnings to near-zero for active scripts
+- [ ] [M] Privacy audit of tracked app configs (this repo is public): recently
+      used files/dirs, search and replace terms, command histories, MRU lists,
+      saved filters/presets, window titles. Look for names, paths, profanity,
+      pasted secrets. Move such state out of the tracked file or disable it, and
+      gitignore files apps write beside linked configs (`*_history` added
+      2026-12-09 after htop wrote `htop_history` into the repo). Candidates:
+      doublecmd (`doublecmd.xml` only holds the history switches, the content is
+      in the untracked `history.xml`), VS Code, mpv, XnView, emacs.
 
 ## Locale & Collation (LC_ALL=C)
 

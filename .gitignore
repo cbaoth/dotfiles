@@ -66,6 +66,13 @@ secrets.*
 .zsh_sessions
 .zcalc_history
 
+# --- App state written next to linked configs ---
+# Histories and recent lists can hold anything typed or pasted by accident
+# (tokens, paths, names). Tools that resolve the config symlink write them
+# into the repo, e.g. htop puts htop_history beside the linked htoprc.
+*_history
+*.history
+
 # --- Visual Studio Code ---
 .vscode/*
 !.vscode/settings.json
