@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Activate a keyd config for a limited time, then always restore /etc/keyd.
+
+# Re-executes itself once through sudo; everything after that runs as root.
+# set -e: every step changes system state, stop at the first failure (the
+# restore timer is armed before anything is changed).
+set -euo pipefail
+
+# {{{ = CONSTANTS ============================================================
+declare -r SCRIPT_NAME="${0##*/}"
+declare -r KEYD_DIR="/etc/keyd"
+# Persistent on purpose: after a reboot mid-test the backup must still exist.
+# Hidden and without a .conf suffix, so keyd never loads anything from it.
+declare -r STATE_DIR="${KEYD_DIR}/.keyd-test"
+declare -r BACKUP_DIR="${STATE_DIR}/backup"
+declare -r RESTORE_SCRIPT="${STATE_DIR}/restore"
+declare -r UNIT="keyd-test-restore"
+declare -ri DEFAULT_SECONDS=90
+# }}} = CONSTANTS ============================================================
+
+# {{{ = OUTPUT ===============================================================
+p_msg() { printf '%s: %s\n' "${SCRIPT_NAME}" "$*"; }
+p_war() { printf '\e[33m%s: WARNING: %s\e[0m\n' "${SCRIPT_NAME}" "$*" >&2; }
+p_err() { printf '\e[31m%s: ERROR: %s\e[0m\n' "${SCRIPT_NAME}" "$*" >&2; }
+
+usage() {
+  cat <<EOF
+Usage: ${SCRIPT_NAME} [-t SECONDS] CONFIG
+       ${SCRIPT_NAME} --revert
+       ${SCRIPT_NAME} --status
+
+Activate a keyd config for a limited time, then restore the previous state of
+${KEYD_DIR} (default after ${DEFAULT_SECONDS} s). The restore runs as a root
+systemd timer, armed before anything changes, so it fires even if this
+terminal dies. Runs sudo once.
+
+While a test runs, the script counts down; Enter or Ctrl+C restore at once.
+Running it again during a test swaps the config and restarts the countdown;
+the backup keeps the state from before the first test.
+
+Options:
+  -t, --time SECONDS  test duration (default ${DEFAULT_SECONDS})
+  -r, --revert        restore now and cancel the timer
+  -s, --status        show whether a test is active
+  -h, --help          show this help
+
+Escape hatches: a USB keyboard keyd does not grab, SSH from another host,
+keyd's panic sequence Backspace+Escape+Enter (terminates keyd).
+
+Making a config permanent is not this script's job: system-setup 45-keyd.
+EOF
+}
+# }}} = OUTPUT ===============================================================
+
+# {{{ = ROOT STAGE ===========================================================
+# The restore script lives next to the backup, owned by root, so the timer
+# never runs anything from a user's home. Restores the backup into /etc/keyd
+# and leaves keyd running or stopped as it was before the first test.
+write_restore_script() {
+  cat > "${RESTORE_SCRIPT}" <<EOF
+#!/bin/sh
+# Written by ${SCRIPT_NAME}; restores ${KEYD_DIR} from before the test.
+set -eu
+[ -d '${BACKUP_DIR}' ] || exit 0
+find '${KEYD_DIR}' -mindepth 1 -maxdepth 1 ! -name '.keyd-test' -exec rm -rf {} +
+cp -a '${BACKUP_DIR}/.' '${KEYD_DIR}/'
+if [ "\$(cat '${STATE_DIR}/was-active')" = active ]; then
+  systemctl restart keyd
+else
+  systemctl stop keyd
+fi
+rm -rf '${STATE_DIR}'
+echo "keyd-test: restored ${KEYD_DIR}"
+EOF
+  chmod 0700 "${RESTORE_SCRIPT}"
+}
+
+cancel_timer() {
+  systemctl stop "${UNIT}.timer" 2>/dev/null || true
+  systemctl reset-failed "${UNIT}.timer" "${UNIT}.service" 2>/dev/null || true
+}
+
+restore_now() {
+  cancel_timer
+  if [[ -x "${RESTORE_SCRIPT}" ]]; then
+    "${RESTORE_SCRIPT}"
+  else
+    p_msg "no test active, nothing to restore"
+  fi
+}
+
+show_status() {
+  if [[ -d "${BACKUP_DIR}" ]]; then
+    p_msg "test active, backup in ${BACKUP_DIR}"
+    systemctl list-timers "${UNIT}.timer" --no-pager || true
+    if ! systemctl -q is-active "${UNIT}.timer"; then
+      p_war "no restore timer (reboot mid-test?): run '${SCRIPT_NAME} --revert'"
+    fi
+  else
+    p_msg "no test active"
+  fi
+  p_msg "keyd: $(systemctl is-active keyd || true); configs: $(cd "${KEYD_DIR}" && echo ./*.conf)"
+}
+
+# Wait for the timer to fire, Enter, or Ctrl+C (the last two restore at once).
+countdown() {
+  local -ri seconds="$1"
+  local -i left="${seconds}"
+  trap 'printf "\n"; restore_now; exit 0' INT TERM
+  while (( left > 0 )); do
+    printf '\r%s: restoring in %3d s (Enter or Ctrl+C: now) ' "${SCRIPT_NAME}" "${left}"
+    if read -r -t 1 _; then
+      printf '\n'
+      restore_now
+      return 0
+    fi
+    (( left-- )) || true
+    # The timer may fire a bit early or the user may --revert elsewhere.
+    [[ -d "${BACKUP_DIR}" ]] || break
+  done
+  printf '\n'
+  local -i wait=0
+  while [[ -d "${BACKUP_DIR}" ]] && (( wait++ < 10 )); do sleep 1; done
+  if [[ -d "${BACKUP_DIR}" ]]; then
+    p_war "timer did not restore yet, restoring now"
+    restore_now
+  else
+    p_msg "restored by the timer"
+  fi
+}
+
+run_test() {
+  local -r config="$1"
+  local -ri seconds="$2"
+  local -r name="${config##*/}"
+
+  command -v keyd.rvaiya >/dev/null || command -v keyd >/dev/null \
+    || { p_err "keyd not installed"; return 1; }
+  install -d -m 0755 "${KEYD_DIR}"
+
+  # 1. Back up the current state, unless a test is already running (then the
+  #    backup still holds the state from before the first test).
+  if [[ -d "${BACKUP_DIR}" ]]; then
+    p_msg "test already active, keeping its backup and swapping the config"
+  else
+    install -d -m 0700 "${STATE_DIR}" "${BACKUP_DIR}"
+    find "${KEYD_DIR}" -mindepth 1 -maxdepth 1 ! -name '.keyd-test' \
+      -exec cp -a {} "${BACKUP_DIR}/" \;
+    systemctl is-active keyd > "${STATE_DIR}/was-active" || true
+  fi
+  write_restore_script
+
+  # 2. Arm the restore before changing anything.
+  cancel_timer
+  systemd-run --quiet --unit "${UNIT}" --on-active="${seconds}s" \
+    --timer-property=AccuracySec=1s "${RESTORE_SCRIPT}"
+
+  # 3. Activate the candidate as the only config.
+  find "${KEYD_DIR}" -mindepth 1 -maxdepth 1 ! -name '.keyd-test' -exec rm -rf {} +
+  install -m 0644 "${config}" "${KEYD_DIR}/${name}"
+  local since; since="$(date '+%Y-%m-%d %H:%M:%S')"
+  systemctl restart keyd
+  sleep 1
+
+  # 4. Show what keyd made of it: matched devices and config errors.
+  p_msg "active: ${KEYD_DIR}/${name} for ${seconds} s"
+  journalctl -u keyd --since "${since}" --no-pager -o cat \
+    | grep -vE '^DEVICE: ignoring' || true
+  countdown "${seconds}"
+}
+# }}} = ROOT STAGE ===========================================================
+
+# {{{ = MAIN =================================================================
+main() {
+  local action="test" config=""
+  local seconds="${DEFAULT_SECONDS}"
+
+  while (( $# > 0 )); do
+    case "$1" in
+      -t|--time)   seconds="${2:-}"; shift 2 || { usage >&2; return 1; } ;;
+      -r|--revert) action="revert"; shift ;;
+      -s|--status) action="status"; shift ;;
+      -h|--help)   usage; return 0 ;;
+      --)          shift; break ;;
+      -*)          p_err "unknown option: $1"; usage >&2; return 1 ;;
+      *)           break ;;
+    esac
+  done
+
+  if [[ "${action}" == "test" ]]; then
+    config="${1:-}"
+    [[ -n "${config}" ]] || { usage >&2; return 1; }
+    [[ -f "${config}" ]] || { p_err "not a file: ${config}"; return 1; }
+    [[ "${config}" == *.conf ]] || { p_err "keyd only loads *.conf: ${config}"; return 1; }
+    [[ "${seconds}" =~ ^[1-9][0-9]*$ ]] || { p_err "not a positive number: ${seconds}"; return 1; }
+    config="$(realpath -- "${config}")"
+  fi
+
+  if (( EUID != 0 )); then
+    local self; self="$(realpath -- "$0")"
+    case "${action}" in
+      test)   exec sudo -- "${self}" -t "${seconds}" -- "${config}" ;;
+      revert) exec sudo -- "${self}" --revert ;;
+      status) exec sudo -- "${self}" --status ;;
+    esac
+  fi
+
+  case "${action}" in
+    test)   run_test "${config}" "${seconds}" ;;
+    revert) restore_now ;;
+    status) show_status ;;
+  esac
+}
+
+main "$@"
+# }}} = MAIN =================================================================
