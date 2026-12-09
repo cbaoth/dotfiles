@@ -225,29 +225,31 @@ __hash_mountpoints() {
     [b_media]="/media/backup"
 
     # saito server: local mount points
-    [l_saito]="/media/data"
-    [d_saito]="/media/data" # L: on windows systems
+    [d_saito]="/media/data" # L: on windows
+    #[l_saito]="/media/data"
+    [h_saito]="/media/data/home/cbaoth" # ~/home/
     [s_saito]="/media/stash"
 
     # saito clients: common client side mount points for saito network shares
     [d]="/srv/saito/data"
-    [l]="/srv/saito/data"  # L: on windows systems
+    #[l]="/srv/saito/data"  # L: on windows
+    [h]="/srv/saito/data/home/cbaoth"  # ~/home/, Z: on windows
     [s]="/srv/saito/stash"
     [b_saito]="/srv/saito/backup"
     [l_gvfs]="/run/user/1000/gvfs/smb-share:server=saito,share=data"
     [s_gvfs]="/run/user/1000/gvfs/smb-share:server=saito,share=stash"
 
     # hosts with windows partitions (dual boot or wsl), c-f should be sufficient for the most common setups
-    [wc]="/mnt/c"
-    [wd]="/mnt/d"
-    [we]="/mnt/e"
-    [wf]="/mnt/f"
+    [wc]="/mnt/c" # C: on windows
+    [wd]="/mnt/d" # D: on windows
+    [we]="/mnt/e" # E: on windows
+    [wf]="/mnt/f" # F: on windows
 
     # motoko: specific mount points on motoko (windows dual boot)
-    [wc_gvfs]="/media/$USERNAME/Windows"
-    [wd_gvfs]="/media/$USERNAME/Games"
-    [we_gvfs]="/media/$USERNAME/Data"
-    [wf_gvfs]="/media/$USERNAME/Temp"
+    [wc_gvfs]="/media/$USERNAME/Windows" # C: on windows
+    [wd_gvfs]="/media/$USERNAME/Games" # D: on windows
+    [we_gvfs]="/media/$USERNAME/Data" # E: on windows
+    [wf_gvfs]="/media/$USERNAME/Temp" # F: on windows
   )
   local key dir
   for key in ${(k)_hashdirs}; do
