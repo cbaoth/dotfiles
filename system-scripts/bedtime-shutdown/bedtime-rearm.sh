@@ -77,6 +77,11 @@ EOL
 done
 # }}} = ARGUMENT PARSING =====================================================
 
+# Failsafe first: lift the PAM block even if the config below fails to load.
+if [[ "$MODE" == "rearm" ]]; then
+  _failsafe_release_pam
+fi
+
 # {{{ = LOAD CONFIGURATION ===================================================
 if [[ -f "$CONFIG_FILE" && -r "$CONFIG_FILE" ]]; then
   # shellcheck source=/etc/bedtime-shutdown.conf disable=SC1091

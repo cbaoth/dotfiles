@@ -119,6 +119,18 @@ declare -r BSS_FAILSAFE_START="0900"
 declare -r BSS_FAILSAFE_END="1000"
 
 _in_failsafe() { _in_window "$(_tamper_now)" "$BSS_FAILSAFE_START" "$BSS_FAILSAFE_END"; }
+
+# Call BEFORE loading the config: inside the failsafe window, empty the managed
+# PAM block even if the config later fails to load or validate (syntax error,
+# empty BSS_USER_NAME, ...), which would otherwise exit before _reassert_pam and
+# leave the last block in force. Needs no config values; the regular call after
+# loading the config renders the same block and is a no-op.
+_failsafe_release_pam() {
+  _in_failsafe || return 0
+  _is_server_host && return 0
+  [[ $EUID -eq 0 || "${DRY_RUN:-false}" == "true" ]] || return 0
+  _reassert_pam || _log_warn "Failsafe: could not release the managed PAM block."
+}
 # }}} = FAILSAFE WINDOW ======================================================
 
 # {{{ = SLEEP STATE (re-sleep + wake limit) ==================================
@@ -172,8 +184,15 @@ _sleep_state_update() {
 
   if [[ "${DRY_RUN:-false}" == "true" ]]; then _log_debug "[DRY-RUN] would update sleep state: $file"; return 0; fi
   mkdir -p "$(dirname "$file")" 2>/dev/null || true
-  printf '%s %s %s\n' "$id" "$marker" "${SLEEP_WAKES[*]}" > "$file" \
-    || _log_warn "Could not write sleep state: $file"
+  # Atomic (temp file in the same dir + mv), like the ledger and status file.
+  local tmp
+  if tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) \
+      && printf '%s %s %s\n' "$id" "$marker" "${SLEEP_WAKES[*]}" > "$tmp" \
+      && mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  [[ -n "${tmp:-}" ]] && rm -f "$tmp" 2>/dev/null
+  _log_warn "Could not write sleep state: $file"
 }
 # }}} = SLEEP STATE (re-sleep + wake limit) ==================================
 
@@ -365,6 +384,7 @@ _reassert_pam() {
   local -r common_account="${BSS_PAM_COMMON_ACCOUNT:-/etc/pam.d/common-account}"
   local -r begin="# >>> bedtime-rearm managed >>> DO NOT EDIT BELOW THIS LINE"
   local -r end="# <<< bedtime-rearm managed <<<"
+  local -r failsafe_note="# Failsafe window $(_format_time "$BSS_FAILSAFE_START")-$(_format_time "$BSS_FAILSAFE_END"): no rules active."
 
   if [[ ! -f "$conf" ]]; then
     _log_warn "$conf not found; skipping PAM re-assert."
@@ -422,7 +442,7 @@ _reassert_pam() {
   block+="# Manual edits from the begin-marker to EOF are overwritten on re-arm."$'\n'
   block+="# pam_time ANDs all matching rules; format: <services>; <ttys>; <users>; <times>"$'\n'
   if [[ "$failsafe" == true ]]; then
-    block+="# Failsafe window $(_format_time "$BSS_FAILSAFE_START")-$(_format_time "$BSS_FAILSAFE_END"): no rules active."$'\n'
+    block+="${failsafe_note}"$'\n'
   else
     for line in "${valid[@]}"; do
       block+="${line}"$'\n'
@@ -456,7 +476,11 @@ _reassert_pam() {
     return 0
   fi
 
-  cp -a "$conf" "${conf}.bedtime.bak" 2>/dev/null && _log_debug "backed up -> ${conf}.bedtime.bak"
+  # Back up only a real rule set: the failsafe writes at 09:00 and 10:00 would
+  # otherwise leave the emptied block in the .bak every day.
+  if [[ "$failsafe" != true ]] && ! grep -qF "$failsafe_note" "$conf"; then
+    cp -a "$conf" "${conf}.bedtime.bak" 2>/dev/null && _log_debug "backed up -> ${conf}.bedtime.bak"
+  fi
   # Real deploys run as root (-o root); the plain-install / mv fallbacks only
   # matter for non-root tests against a temp BSS_PAM_TIME_CONF.
   install -m 0644 -o root -g root "$tmp" "$conf" 2>/dev/null \

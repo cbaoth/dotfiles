@@ -105,6 +105,9 @@ EOL
 done
 # }}} = ARGUMENT PARSING =====================================================
 
+# Failsafe first: lift the PAM block even if the config below fails to load.
+_failsafe_release_pam
+
 # {{{ = LOAD CONFIGURATION ===================================================
 # Ensure config file exists and is readable, then source it
 if [[ -f "$CONFIG_FILE" ]]; then
@@ -219,7 +222,23 @@ if [[ -n "${BSS_SLEEP_START:-}" && -n "${BSS_SLEEP_END:-}" && -n "${BSS_SLEEP_MO
 fi
 declare -r SLEEP_ENABLED
 declare -i BSS_SLEEP_GRACE=${BSS_SLEEP_GRACE:-900}
-_log_debug "SLEEP_ENABLED: $SLEEP_ENABLED (mode=${BSS_SLEEP_MODE:-<unset>}, grace=${BSS_SLEEP_GRACE}s)"
+
+# Echo config var NAME as a non-negative integer, or DEFAULT (with a warning) if
+# it is set to anything else: a typo must not abort the tick (no sleep at all).
+_uint_or_default() {
+  local -r name=$1 def=$2
+  local -r val="${!name:-$def}"
+  if [[ "$val" =~ ^[0-9]+$ ]]; then
+    printf '%d' "$(( 10#$val ))"
+  else
+    _log_warn "Invalid $name ['$val'] - must be a non-negative integer; using $def." >&2
+    printf '%d' "$def"
+  fi
+}
+BSS_SLEEP_REGRACE=$(_uint_or_default BSS_SLEEP_REGRACE 30)
+BSS_WAKE_LIMIT=$(_uint_or_default BSS_WAKE_LIMIT 0)
+BSS_WAKE_LIMIT_MINUTES=$(_uint_or_default BSS_WAKE_LIMIT_MINUTES 15)
+_log_debug "SLEEP_ENABLED: $SLEEP_ENABLED (mode=${BSS_SLEEP_MODE:-<unset>}, grace=${BSS_SLEEP_GRACE}s, regrace=${BSS_SLEEP_REGRACE}s, wake limit=${BSS_WAKE_LIMIT}/${BSS_WAKE_LIMIT_MINUTES}m)"
 # }}} = INITIALIZATION =======================================================
 
 # {{{ = FUNCTIONS ============================================================
@@ -361,7 +380,7 @@ _notify_user() {
 # time jump across a resume) - we abort only once fully in the safe zone.
 _exit_if_safe_zone() {
   if [[ "$(_current_phase)" == "safe" ]]; then
-    local -r current_time=$(date +%H%M)
+    local -r current_time=$(_tamper_now)
     if _in_failsafe; then
       _log_info "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
     else
@@ -710,7 +729,7 @@ _maybe_terminate_root_shells() {
       _log_warn "Root-shell terminator: cannot derive start from the active sudo rule (needs BSS_PAM_SUDO_ENABLE=true and a '!AlHHMM-HHMM' times field); falling back to BSS_SHUTDOWN_START ($(_format_time "$kstart"))."
     fi
   fi
-  local -r now=$(date +%H%M)
+  local -r now=$(_tamper_now)
   if ! _in_window "$now" "$kstart" "$BSS_SHUTDOWN_END"; then
     _log_debug "Root-shell terminator: $(_format_time "$now") outside kill window [$(_format_time "${kstart//:/}"), $(_format_time "${BSS_SHUTDOWN_END//:/}")); skipping."
     return 0
