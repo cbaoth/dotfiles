@@ -3,7 +3,7 @@ title: Security — KeePassXC, FIDO2/U2F, firewall
 hosts: [motoko]
 status: workaround
 tags: [security, pam, u2f, fido2, keepassxc, ufw, keyring, swayidle, sleep]
-updated: 2026-10-26
+updated: 2026-12-10
 ---
 
 # Security
@@ -259,6 +259,22 @@ Gotchas:
 - Test with a real command (`sudo -k; sudo ls /root`), not `sudo true`: that one
   is `NOPASSWD` on purpose (next section).
 - `sudo -k` wipes the credential cache; do not use it to "test" caching.
+
+### polkit asks for the password, never the key
+
+`systemctl` without sudo, and GUI tools, authenticate via polkit, whose PAM
+stack (`/usr/lib/pam.d/polkit-1`) includes `common-auth` like sudo does. Yet
+it always asks for the password (seen 2026-12-10, polkitd 127 on Ubuntu
+26.04): the PAM side runs in `polkit-agent-helper@.service`, which is
+sandboxed with `PrivateDevices=yes` and `DevicePolicy=strict`. pam_u2f cannot
+reach `/dev/hidraw*`, fails, and the password follows. The journal shows the
+helper unit starting; no u2f error is logged.
+
+Accepted: the password still works, and `sudo` (not sandboxed) uses the key.
+Workaround in scripts: run privileged steps through `sudo`, not plain
+`systemctl`. A fix would be a drop-in for that unit (`PrivateDevices=no`,
+`DeviceAllow=char-hidraw rw`), which weakens the sandbox of a root helper;
+not done.
 
 ### The `sudo -n true` trap
 
