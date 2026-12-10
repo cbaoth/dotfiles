@@ -186,7 +186,13 @@ configured windows change. The window between 07:00 and 10:00 is always safe,
 so keep `BSS_SHUTDOWN_END` at or before 07:00 (ticks stop at 06:55).
 (Calendar specs cannot span midnight, hence the two `OnCalendar` ranges.)
 
-Verify after deploying:
+### Failsafe window (09:00-10:00)
+
+Every day from 09:00 to 10:00 nothing is enforced, whatever the config says: no
+sleep, no shutdown, no root-shell kill, no tamper protection, and the managed
+PAM block is emptied (restored by the first tick after 10:00). This guarantees a
+way back in if a config blocks around the clock. The times are constants in
+`bedtime-lib.sh`.
 
 ``` shell
 systemd-analyze verify /etc/systemd/system/bedtime.timer

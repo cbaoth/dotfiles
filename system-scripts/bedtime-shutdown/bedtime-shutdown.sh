@@ -244,8 +244,10 @@ _power_action() {
 # Bedtime-first precedence: the shutdown window wins wherever it is active,
 # so it can never be shadowed by a mis-set sleep window.
 _current_phase() {
-  local -r now=$(date +%H%M)
-  if _in_window "$now" "$BSS_SHUTDOWN_START" "$BSS_SHUTDOWN_END"; then
+  local -r now=$(_tamper_now)
+  if _in_failsafe; then
+    echo "safe"
+  elif _in_window "$now" "$BSS_SHUTDOWN_START" "$BSS_SHUTDOWN_END"; then
     echo "shutdown"
   elif [[ "$SLEEP_ENABLED" == "true" ]] && _in_window "$now" "$BSS_SLEEP_START" "$BSS_SLEEP_END"; then
     echo "sleep"
@@ -360,7 +362,11 @@ _notify_user() {
 _exit_if_safe_zone() {
   if [[ "$(_current_phase)" == "safe" ]]; then
     local -r current_time=$(date +%H%M)
-    _log "Current time ($(_format_time "$current_time")) is within the safe window [$(_format_time "${BSS_SHUTDOWN_END//:/}") to $(_format_time "${BSS_SHUTDOWN_START//:/}")]. Skipping."
+    if _in_failsafe; then
+      _log "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
+    else
+      _log "Current time ($(_format_time "$current_time")) is within the safe window [$(_format_time "${BSS_SHUTDOWN_END//:/}") to $(_format_time "${BSS_SHUTDOWN_START//:/}")]. Skipping."
+    fi
     exit 0
   fi
   _log_debug "Current time is within an active (shutdown/sleep) window. Proceeding with checks."
@@ -695,6 +701,7 @@ _maybe_terminate_root_shells() {
     list|true) ;;
     *) return 0 ;;   # false/unset/invalid: _terminate_root_shells also re-checks
   esac
+  _in_failsafe && return 0
 
   local kstart="${BSS_KILL_ROOT_SHELLS_START:-$BSS_SHUTDOWN_START}"
   if [[ "$kstart" == "sudo" ]]; then

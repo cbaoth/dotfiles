@@ -110,6 +110,17 @@ _duration_to_min() {
 }
 # }}} = TIME MATH ============================================================
 
+# {{{ = FAILSAFE WINDOW ======================================================
+# A daily window in which NOTHING is enforced: no sleep, no shutdown, no
+# root-shell kill, no PAM rules, no tamper protection. It guarantees a way back
+# in if a config (hand-edited, or deployed by a buggy install.sh) blocks all day.
+# Constants here on purpose, so no config value can move or remove it.
+declare -r BSS_FAILSAFE_START="0900"
+declare -r BSS_FAILSAFE_END="1000"
+
+_in_failsafe() { _in_window "$(_tamper_now)" "$BSS_FAILSAFE_START" "$BSS_FAILSAFE_END"; }
+# }}} = FAILSAFE WINDOW ======================================================
+
 # {{{ = ALLOWANCE (ledger + accounting) ======================================
 # Count-based allowances (bedtime + sudo): one grant/day, N grants/week. The
 # root-owned ledger holds the counts (so the limits cannot be faked from the
@@ -287,7 +298,13 @@ _pam_rule_valid() {
 # grant takes effect just by swapping which line is written). Callable from both
 # re-arm (08/12/16+boot) and the tick (to apply an evening sudo grant).
 _reassert_pam() {
-  [[ "${BSS_REARM_ENFORCE_PAM:-false}" == "true" ]] || { _log_debug "PAM re-assert disabled."; return 0; }
+  local failsafe=false
+  _in_failsafe && failsafe=true
+  # In the failsafe window an existing block is emptied even if enforcement is off.
+  if [[ "$failsafe" != true && "${BSS_REARM_ENFORCE_PAM:-false}" != "true" ]]; then
+    _log_debug "PAM re-assert disabled."
+    return 0
+  fi
   local -r conf="${BSS_PAM_TIME_CONF:-/etc/security/time.conf}"
   local -r common_account="${BSS_PAM_COMMON_ACCOUNT:-/etc/pam.d/common-account}"
   local -r begin="# >>> bedtime-rearm managed >>> DO NOT EDIT BELOW THIS LINE"
@@ -297,10 +314,14 @@ _reassert_pam() {
     _log_warn "$conf not found; skipping PAM re-assert."
     return 0
   fi
+  # Nothing to lift if we never wrote a block.
+  if [[ "$failsafe" == true ]] && ! grep -qF "$begin" "$conf"; then
+    return 0
+  fi
 
   # Enforcement point: without pam_time active in common-account the rules do
   # nothing. Refuse to write a rule that would give a false sense of security.
-  if ! grep -Eq '^[[:space:]]*account[[:space:]]+(required|requisite)[[:space:]]+pam_time\.so' \
+  if [[ "$failsafe" != true ]] && ! grep -Eq '^[[:space:]]*account[[:space:]]+(required|requisite)[[:space:]]+pam_time\.so' \
         "$common_account" 2>/dev/null; then
     _log_warn "pam_time.so is NOT active in /etc/pam.d/common-account; time.conf rules will not be enforced."
     _log_warn "Add 'account required pam_time.so' there (see README), then re-run. Skipping time.conf edit."
@@ -331,7 +352,9 @@ _reassert_pam() {
     fi
   fi
 
-  if (( ${#valid[@]} == 0 )); then
+  [[ "$failsafe" == true ]] && valid=()
+
+  if [[ "$failsafe" != true ]] && (( ${#valid[@]} == 0 )); then
     _log_warn "No valid PAM rules (BSS_PAM_BLOCK + sudo pair); leaving time.conf unchanged."
     return 0
   fi
@@ -342,9 +365,13 @@ _reassert_pam() {
   block+="# Regenerated from ${CONFIG_FILE:-/etc/bedtime-shutdown.conf} (BSS_PAM_BLOCK + sudo pair) by the bedtime tick / re-arm."$'\n'
   block+="# Manual edits from the begin-marker to EOF are overwritten on re-arm."$'\n'
   block+="# pam_time ANDs all matching rules; format: <services>; <ttys>; <users>; <times>"$'\n'
-  for line in "${valid[@]}"; do
-    block+="${line}"$'\n'
-  done
+  if [[ "$failsafe" == true ]]; then
+    block+="# Failsafe window $(_format_time "$BSS_FAILSAFE_START")-$(_format_time "$BSS_FAILSAFE_END"): no rules active."$'\n'
+  else
+    for line in "${valid[@]}"; do
+      block+="${line}"$'\n'
+    done
+  fi
   block+="${end}"
 
   # Compose the desired file: everything above the begin-marker + the fresh block.
@@ -516,6 +543,7 @@ _tamper_validate() {
 # An invalid config counts as OFF (with a warning): it must never lock you out.
 _tamper_active() {
   _tamper_enabled || return 1
+  _in_failsafe && return 1
   local problems
   if ! problems=$(_tamper_validate); then
     _log_warn "Tamper protection config invalid, treated as OFF: ${problems//$'\n'/; }"
