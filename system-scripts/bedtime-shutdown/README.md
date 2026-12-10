@@ -45,7 +45,10 @@ behaviour is exactly as described above.
 1.  **Sleep window (soft):** during the earlier part of the night the machine is
     put to sleep. If you wake it — on purpose, or by a stray USB-mouse
     twitch — the next timer tick simply re-sleeps it. No in-script loop is
-    needed; the timer *is* the loop.
+    needed; the timer *is* the loop. The first time in a window you get
+    `BSS_SLEEP_GRACE`; after a wake only `BSS_SLEEP_REGRACE` (30 s). With
+    `BSS_WAKE_LIMIT` set, that many wakes or reboots within
+    `BSS_WAKE_LIMIT_MINUTES` power the machine off.
 
 2.  **Shutdown window (hard):** later, the unchanged shutdown ladder above takes
     over (graceful → optional mount cleanup → forced poweroff). This is the
@@ -178,13 +181,9 @@ This copies both units to `/etc/systemd/system/`, runs `daemon-reload`, and
 enables + restarts the timer. Edit the unit files **in the repo**, never in
 `/etc`, then redeploy.
 
-The timer fires every 5 minutes over a deliberately **wide** range
-(10:00–06:55), not just the bedtime window. This is intentional: the script
-self-checks the actual sleep/shutdown windows and exits in the safe zone, so
-firing early is harmless — and you rarely need to retune the timer when the
-configured windows change. The window between 07:00 and 10:00 is always safe,
-so keep `BSS_SHUTDOWN_END` at or before 07:00 (ticks stop at 06:55).
-(Calendar specs cannot span midnight, hence the two `OnCalendar` ranges.)
+The timer fires every minute around the clock. The script checks the
+configured windows itself and exits in the safe zone, so changing a window never
+requires touching the timer.
 
 ### Failsafe window (09:00-10:00)
 
@@ -525,7 +524,7 @@ by hand once, see *Advanced Lock-in (PAM)* above).
 The weakest link is a **pre-opened root shell** (`sudo -s`, or a root shell in
 tmux/TTY) left running before the auth cutoff: at bedtime it can `systemctl stop
 bedtime.service` / disable the timer with near-zero effort. When
-`BSS_KILL_ROOT_SHELLS` is enabled, **every 5-min tick** within
+`BSS_KILL_ROOT_SHELLS` is enabled, **every 1-min tick** within
 `[BSS_KILL_ROOT_SHELLS_START, BSS_SHUTDOWN_END)` terminates them, independent of
 the sleep/shutdown phases:
 
@@ -628,10 +627,10 @@ shared week is defined by `BSS_ALLOWANCE_RESET_DOW` + `BSS_ALLOWANCE_RESET_TIME`
 How a grant flows: you run a user command (**no sudo** — you ask when sudo may
 already be blocked), it previews the effect + remaining budget and, on
 confirmation, drops a request marker in `~/.local/state/bedtime/`. The root
-bedtime tick (every 5 min) validates it against the **root-owned ledger**
+bedtime tick (every minute) validates it against the **root-owned ledger**
 (`/var/lib/bedtime-shutdown/allowance.ledger`, so the limits can't be faked),
 applies it, and publishes a status snapshot (`/run/bedtime-shutdown/status`) the
-command reads. So a grant takes effect **within ~5 min**, not instantly.
+command reads. So a grant takes effect **within ~1 min**, not instantly.
 
 ## Sudo extension — `bedtime-sudo-extra`
 

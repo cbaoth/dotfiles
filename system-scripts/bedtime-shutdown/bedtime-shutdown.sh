@@ -363,9 +363,9 @@ _exit_if_safe_zone() {
   if [[ "$(_current_phase)" == "safe" ]]; then
     local -r current_time=$(date +%H%M)
     if _in_failsafe; then
-      _log "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
+      _log_info "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
     else
-      _log "Current time ($(_format_time "$current_time")) is within the safe window [$(_format_time "${BSS_SHUTDOWN_END//:/}") to $(_format_time "${BSS_SHUTDOWN_START//:/}")]. Skipping."
+      _log_info "Current time ($(_format_time "$current_time")) is within the safe window [$(_format_time "${BSS_SHUTDOWN_END//:/}") to $(_format_time "${BSS_SHUTDOWN_START//:/}")]. Skipping."
     fi
     exit 0
   fi
@@ -725,13 +725,32 @@ _maybe_terminate_root_shells() {
 _run_sleep_sequence() {
   _log "Entering SLEEP phase (mode: $BSS_SLEEP_MODE)."
   _exit_if_emergency_override
+  _sleep_state_update
 
-  _log "Notifying user. Sleep grace period: ${BSS_SLEEP_GRACE} seconds"
-  _notify_user "Going to sleep in ${BSS_SLEEP_GRACE} seconds (${BSS_SLEEP_MODE}). Save your work."
+  # Wake limit: woken too often in this window -> power off, no user grace.
+  local -ri wake_limit=${BSS_WAKE_LIMIT:-0} wakes=${#SLEEP_WAKES[@]}
+  if (( wake_limit > 0 && wakes >= wake_limit )); then
+    _log_warn "Wake limit reached (${wakes} wakes within ${BSS_WAKE_LIMIT_MINUTES:-15} min): powering off."
+    BSS_GRACE_PERIOD_USER=0
+    _run_shutdown_sequence
+    return 0
+  fi
 
-  if [[ "$BSS_SLEEP_GRACE" -gt 0 ]]; then
-    _log_info "Waiting ${BSS_SLEEP_GRACE} seconds before sleeping..."
-    sleep "$BSS_SLEEP_GRACE"
+  # Full grace only the first time; after a wake just long enough for the
+  # devices to come back up before suspending again.
+  local -i grace=$BSS_SLEEP_GRACE
+  if [[ "$SLEEP_REENTRY" == true ]]; then
+    grace=${BSS_SLEEP_REGRACE:-30}
+  fi
+
+  local warning=""
+  (( wake_limit > 0 && wakes > 0 )) && warning=" Wake ${wakes}/${wake_limit}: at ${wake_limit} the machine powers off."
+  _log "Notifying user. Sleep grace period: ${grace} seconds (wakes: ${wakes})"
+  _notify_user "Going to sleep in ${grace} seconds (${BSS_SLEEP_MODE}). Save your work.${warning}"
+
+  if (( grace > 0 )); then
+    _log_info "Waiting ${grace} seconds before sleeping..."
+    sleep "$grace"
     # Re-check: abort only if we have reached the safe zone; otherwise honour
     # the promised sleep (a mid-grace time jump is handled by the next tick).
     _exit_if_safe_zone
@@ -887,7 +906,7 @@ _apply_bedtime_extension() {
        _validate_sleep_config >/dev/null 2>&1 ); then
     BSS_SHUTDOWN_START="$new_sd"
     if [[ "$SLEEP_ENABLED" == "true" ]]; then BSS_SLEEP_START="$new_ss"; BSS_SLEEP_END="$new_se"; fi
-    _log "Bedtime extension active (+${BSS_EXTEND_DELTA}): shutdown_start now $(_format_time "$BSS_SHUTDOWN_START"), sleep_start $(_format_time "${BSS_SLEEP_START:-0000}")."
+    _log_info "Bedtime extension active (+${BSS_EXTEND_DELTA}): shutdown_start now $(_format_time "$BSS_SHUTDOWN_START"), sleep_start $(_format_time "${BSS_SLEEP_START:-0000}")."
   else
     _log_warn "Bedtime extension (+${BSS_EXTEND_DELTA}) would make an invalid window; NOT shifting tonight."
   fi
@@ -926,6 +945,7 @@ main() {
   _maybe_terminate_root_shells
 
   local -r phase="$(_current_phase)"
+  _log_debug "Windows: now=$(_tamper_now) sleep=[${BSS_SLEEP_START:-off},${BSS_SLEEP_END:-off}) shutdown=[$BSS_SHUTDOWN_START,$BSS_SHUTDOWN_END) failsafe=[$BSS_FAILSAFE_START,$BSS_FAILSAFE_END)"
   _log_debug "Resolved phase: $phase"
   case "$phase" in
     safe)

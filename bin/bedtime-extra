@@ -8,7 +8,7 @@
 # postponement of tonight's sleep + hard-shutdown by BSS_EXTEND_DELTA. Runs as
 # YOU (no sudo). Previews base->projected windows + remaining weekly budget and,
 # on confirmation, drops a request marker the root bedtime tick applies within
-# ~5 min. Must be requested BEFORE the window opens (static postponement, once
+# ~1 min. Must be requested BEFORE the window opens (static postponement, once
 # per day, N per week - enforced root-side). See the module README.
 
 set -euo pipefail
@@ -98,4 +98,4 @@ fi
 declare REQ_DIR="${S[REQUEST_DIR]:-$HOME/.local/state/bedtime}"
 mkdir -p "$REQ_DIR"
 date -Is > "$REQ_DIR/request.bedtime"
-echo "Requested. Applies within ~5 min (next bedtime service tick); 'bedtime-extra -s' to check."
+echo "Requested. Applies within ~1 min (next bedtime service tick); 'bedtime-extra -s' to check."

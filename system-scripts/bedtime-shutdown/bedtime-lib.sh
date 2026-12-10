@@ -4,7 +4,7 @@
 # shellcheck shell=bash disable=SC2148
 #
 # /opt/bin/bedtime-lib.sh - shared helpers for the bedtime-shutdown system.
-# Sourced by bedtime-shutdown.sh (the every-5-min tick) and bedtime-rearm.sh.
+# Sourced by bedtime-shutdown.sh (the every-minute tick) and bedtime-rearm.sh.
 # It relies on these globals being declared by the sourcing script BEFORE it is
 # sourced: DRY_RUN, LOGFILE, SCRIPT_USER, VERBOSITY (and, for the PAM render,
 # CONFIG_FILE + the BSS_* config vars). No shebang: this file is sourced, not run.
@@ -120,6 +120,62 @@ declare -r BSS_FAILSAFE_END="1000"
 
 _in_failsafe() { _in_window "$(_tamper_now)" "$BSS_FAILSAFE_START" "$BSS_FAILSAFE_END"; }
 # }}} = FAILSAFE WINDOW ======================================================
+
+# {{{ = SLEEP STATE (re-sleep + wake limit) ==================================
+# Each tick is a fresh process, so "have we already put the machine to sleep in
+# this window, and how often was it woken since" lives in a one-line state file:
+#   <window-id> <marker> [wake-epoch ...]
+# The marker is boot id + the kernel's successful-suspend counter, so a wake (or
+# a reboot) is seen as a changed marker, while a failed suspend is not. It is in
+# /var/lib on purpose: a reboot within the window does not reset anything.
+declare BSS_SLEEP_STATE_DEFAULT="/var/lib/bedtime-shutdown/sleep.state"
+# shellcheck disable=SC2034  # read by bedtime-shutdown.sh
+declare SLEEP_REENTRY=false
+declare -a SLEEP_WAKES=()
+
+_suspend_marker() {
+  if _bss_test_env BSS_TEST_MARKER; then printf '%s' "$BSS_TEST_MARKER"; return 0; fi
+  local boot="" count=""
+  read -r boot < /proc/sys/kernel/random/boot_id 2>/dev/null || true
+  read -r count < /sys/power/suspend_stats/success 2>/dev/null || true
+  printf '%s:%s' "${boot:-?}" "${count:-?}"
+}
+
+# Identifies one occurrence of the sleep window: the date + time it opened.
+_sleep_window_id() {
+  local -ri elapsed=$(( ( $(_hhmm_to_min "$(_tamper_now)") - $(_hhmm_to_min "$BSS_SLEEP_START") + 1440 ) % 1440 ))
+  printf '%sT%s' "$(date -d "-${elapsed} minutes" +%F)" "${BSS_SLEEP_START//:/}"
+}
+
+# Called on every sleep-phase tick. Sets SLEEP_REENTRY and SLEEP_WAKES (wakes
+# within the last BSS_WAKE_LIMIT_MINUTES in this window), then saves the state.
+_sleep_state_update() {
+  local -r file="${BSS_SLEEP_STATE_FILE:-$BSS_SLEEP_STATE_DEFAULT}"
+  local -r id=$(_sleep_window_id) marker=$(_suspend_marker)
+  local -r now=$(date +%s)
+  local -ri keep_s=$(( ${BSS_WAKE_LIMIT_MINUTES:-15} * 60 ))
+  local old_id="" old_marker="" old_wakes="" t
+  SLEEP_REENTRY=false
+  SLEEP_WAKES=()
+  if [[ -r "$file" ]]; then
+    read -r old_id old_marker old_wakes < "$file" || true
+  fi
+
+  if [[ "$old_id" == "$id" ]]; then
+    # shellcheck disable=SC2034
+    SLEEP_REENTRY=true
+    for t in $old_wakes; do
+      [[ "$t" =~ ^[0-9]+$ ]] && (( now - t < keep_s )) && SLEEP_WAKES+=("$t")
+    done
+    [[ "$old_marker" != "$marker" ]] && SLEEP_WAKES+=("$now")
+  fi
+
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then _log_debug "[DRY-RUN] would update sleep state: $file"; return 0; fi
+  mkdir -p "$(dirname "$file")" 2>/dev/null || true
+  printf '%s %s %s\n' "$id" "$marker" "${SLEEP_WAKES[*]}" > "$file" \
+    || _log_warn "Could not write sleep state: $file"
+}
+# }}} = SLEEP STATE (re-sleep + wake limit) ==================================
 
 # {{{ = ALLOWANCE (ledger + accounting) ======================================
 # Count-based allowances (bedtime + sudo): one grant/day, N grants/week. The

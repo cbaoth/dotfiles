@@ -7,7 +7,7 @@
 # Request a one-evening sudo-cutoff extension from the bedtime allowance.
 # Runs as YOU (no sudo - you'd ask for this when sudo is already blocked): it
 # previews the effect + remaining weekly budget, and on confirmation drops a
-# request marker that the root bedtime tick applies within ~5 min (once per day,
+# request marker that the root bedtime tick applies within ~1 min (once per day,
 # N per week - enforced root-side). See system-scripts/bedtime-shutdown/README.md.
 
 set -euo pipefail
@@ -96,4 +96,4 @@ fi
 declare REQ_DIR="${S[REQUEST_DIR]:-$HOME/.local/state/bedtime}"
 mkdir -p "$REQ_DIR"
 date -Is > "$REQ_DIR/request.sudo"
-echo "Requested. Applies within ~5 min (next bedtime service tick); 'bedtime-sudo-extra -s' to check."
+echo "Requested. Applies within ~1 min (next bedtime service tick); 'bedtime-sudo-extra -s' to check."

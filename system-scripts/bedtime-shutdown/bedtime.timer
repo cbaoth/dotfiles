@@ -1,13 +1,12 @@
 [Unit]
-Description=Run Bedtime Script every 5 min (10:00 - 06:55)
+Description=Run Bedtime Script every minute
 
 [Timer]
-# Wide range on purpose: the script self-checks the actual sleep/shutdown
-# windows and exits in the safe zone, so firing early is harmless. This means
-# the timer rarely needs retuning when the configured windows change.
-# Calendar specs cannot span midnight, so the range is split in two.
-OnCalendar=*-*-* 10..23:00/5
-OnCalendar=*-*-* 00..06:00/5
+# Runs around the clock: the script decides from the config whether anything
+# applies, so changing a window never requires touching this timer.
+OnCalendar=*-*-* *:*:00
+# Without this systemd may delay each run by up to a minute.
+AccuracySec=1s
 
 # Persistent=true catches missed runs (e.g. on boot / after resume).
 Persistent=true
