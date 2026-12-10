@@ -3,7 +3,7 @@ title: Sway setup
 hosts: [motoko, puppet]
 status: resolved
 tags: [sway, wayland, waybar, keepassxc, nvidia, tray, config, keyboard, modes, osd]
-updated: 2026-12-09
+updated: 2026-12-10
 automated_by: setup/modules/00-apt-base.sh
 ---
 
@@ -47,6 +47,9 @@ To read the effective config as one stream (e.g. to connect a `$variable` defini
 | ---- | ------ |
 | `Scroll_Lock` / `$mod+Insert` | Toggle Colemak ↔ QWERTY (`kbd-layout-toggle`); OSD on switch, waybar shows the active one (gold = not default). Also works on the lock screen; locking resets to the default |
 | `$mod+y`, then a key | Same as `$hyper+<key>`, for keyboards without the ISO key |
+
+Layout diagrams (Colemak, AltGr, QWERTY, Extend):
+[keyboard layouts](../reference/keyboard-layouts.md).
 
 - **CapsLock = Extend** (hold) in both groups, built by keyd from the
   physical keyboard, see [extend-layer.md](extend-layer.md). In XKB

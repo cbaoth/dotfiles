@@ -5,7 +5,7 @@ status: open
 revisit: 2027-01
 tags: [keyboard, keyd, xkb, colemak, extend, sway, vscode, autohotkey]
 automated_by: setup/modules/45-keyd.sh
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # Extend layer
@@ -76,34 +76,34 @@ file only.
 
 ## The layers
 
-Letters are **Colemak** letters (what the key types). Unassigned keys are
-`noop` (swallowed, never type a letter).
+Small labels are **Colemak** letters (what the key types), big labels what
+Extend makes of it. Gray-text keys pass through; dark empty keys are `noop`
+(swallowed, never type a letter). Base layouts, AltGr and Compose:
+[keyboard layouts](../reference/keyboard-layouts.md). After changing
+`extend.conf`, run `kbd-diagrams` to redraw them.
 
 ### Extend1 (CapsLock held)
 
-``` text
-+------+------+------+------+------+------+------+------+------+------+------+------+------+
-|`     |1     |2     |3     |4     |5     |6     |7     |8     |9     |0     |-     |=     |
-|      | F1   | F2   | F3   | F4   | F5   | F6   | F7   | F8   | F9   | F10  | F11  | F12  |
-+------+------+------+------+------+------+------+------+------+------+------+------+------+
-|Tab   |Q     |W     |F     |P     |G     |J     |L     |U     |Y     |;     |[     |]     |
-|      | Esc  |      | Back | Fwd  |      | PgUp | Home | Up   | End  | Del  | Esc  | Ins  |
-+------+------+------+------+------+------+------+------+------+------+------+------+------+
-|Caps  |A     |R     |S     |T     |D     |H     |N     |E     |I     |O     |'     |\     |
-| EXT  | Alt  | Super| Shift| Ctrl |      | PgDn | Left | Down | Right| BkSp | Menu | Fav  |
-+------+------+------+------+------+------+------+------+------+------+------+------+------+
-|ISO   |Z     |X     |C     |V     |B     |K     |M     |,     |.     |/     |
-|Hyper | C-z  | C-x  | C-c  | C-v  |      |      |      |      |      |Compse|
-+------+------+------+------+------+------+------+------+------+------+------+
-Esc = CapsLock   Space = Enter   Enter = Print   F1-F12 = media keys
-```
+![Extend1 layer](../images/keyboard/extend1.svg)
 
-Media keys on Ext+F1…F12, same order as Windows: Play, Prev, Next, Stop,
-Mute, Vol-, Vol+, Media, Browser Home, Search, My Computer, Calculator.
+| Group | Keys (Colemak) | Function |
+| ----- | -------------- | -------- |
+| Navigation | `J L U Y` / `H N E I` | PgUp Home ↑ End / PgDn ← ↓ → |
+| Editing | `O` `;` `]` | Backspace, Delete, Insert |
+| | `Z X C V` | Undo, Cut, Copy, Paste (Ctrl+Z/X/C/V) |
+| | `Space` | Enter |
+| Home-row modifiers | `A R S T` | Alt, Super, Shift, Ctrl (held) |
+| Commands | `Q` `[` | Esc |
+| | `F P` | Browser back, forward |
+| | `'` `\` | Menu key, bookmarks |
+| | `Enter` | Print Screen |
+| | `/` | Compose |
+| | `Esc` | Toggle CapsLock |
+| F-keys | `1`…`0 - =` | F1…F12 |
+| Media | `F1`…`F12` | Play, Prev, Next, Stop, Mute, Vol−, Vol+, Media, Browser Home, Search, My Computer, Calculator (same order as Windows) |
 
-The **home-row modifiers** A/R/S/T = Alt/Super/Shift/Ctrl are keyd modifier
-layers (`layer(alt)` etc.); they chord with the rest of Extend, and physical
-modifiers pass through:
+The **home-row modifiers** are keyd modifier layers (`layer(alt)` etc.); they
+chord with the rest of Extend, and physical modifiers pass through:
 
 - `Ext+T+N` → Ctrl+Left (previous word), `Ext+S+T+N` → Ctrl+Shift+Left
 - `Ext+T+O` → Ctrl+Backspace, `Ext+A+4` → Alt+F4
@@ -112,17 +112,12 @@ modifiers pass through:
 
 ### Extend2 (CapsLock + AltGr held, either order)
 
-keyd composite layer `[extend+altgr]`. Its bindings drop AltGr; physical
-Shift/Ctrl/Super still apply (Shift+Ext2+S = Shift+Down). Every key Extend1
-binds is bound here too, so nothing falls through with AltGr attached.
+![Extend2 layer](../images/keyboard/extend2.svg)
 
-``` text
- 1 2 3 4 5 6 | 7   8   9   0   -   =     ->  ! @ # $ % ^ | KP7 KP8 KP9 KP- KP* KP=
- Q W F P G   | J    L   U   Y   ;   [  ]  ->  Home Up End Del Esc | PgUp KP4 KP5 KP6 KP+ ( )
- A R S T D   | H    N   E   I   O   '  \  ->  Left Down Right BkSp - | PgDn KP1 KP2 KP3 KPEnter ' :
- Z X C V B   | K M , . /                  ->  C-z C-x C-c C-v - | , KP0 KP0 KP. KP/
- Space = Space, Enter = KPEnter, Esc = CapsLock
-```
+A NumPad on the right hand, navigation on the left. keyd composite layer
+`[extend+altgr]`. Its bindings drop AltGr; physical Shift/Ctrl/Super still
+apply (Shift+Ext2+S = Shift+Down). Every Extend1 binding outside the F-row is
+bound here too, so nothing falls through with AltGr attached.
 
 `numpad:mac` keeps KP keys on digits. Windows types `=` for KP=.
 

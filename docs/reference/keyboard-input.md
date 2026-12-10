@@ -3,11 +3,14 @@ title: Keyboard input debugging (evtest, wev) and special keys
 hosts: [all]
 status: resolved
 tags: [keyboard, evtest, wev, evdev, sway, logitech, solaar, scancode]
-updated: 2026-11-03
+updated: 2026-12-10
 automated_by: setup/modules/38-solaar.sh
 ---
 
 # Keyboard input debugging
+
+What the keys are *supposed* to type (layout diagrams, AltGr, Extend):
+[keyboard layouts](keyboard-layouts.md).
 
 ## Which tool
 
