@@ -155,15 +155,15 @@ Key settings to customize:
 
 - **`BSS_USER_NAME`**: Set to your actual username (default: first non-root user)
 
-- **`BSS_SHUTDOWN_START`**: When the hard-shutdown window opens (shipped: `22:30`)
+- **`BSS_SHUTDOWN_START`**: When the hard-shutdown window opens (shipped: `22:15`)
 
-- **`BSS_SHUTDOWN_END`**: When the safe zone begins (shipped: `05:00`)
+- **`BSS_SHUTDOWN_END`**: When the safe zone begins (shipped: `07:00`)
 
-- **`BSS_GRACE_PERIOD_USER`**: Time to save work before shutdown (shipped: `30` s — kept short because a sleep phase precedes it)
+- **`BSS_GRACE_PERIOD_USER`**: Time to save work before shutdown (shipped: `60` s — kept short because a sleep phase precedes it)
 
-- **`BSS_GRACE_PERIOD_SYSTEM`**: Time to gracefully shutdown before forced power-off (shipped: `300` s / 5 min)
+- **`BSS_GRACE_PERIOD_SYSTEM`**: Time to gracefully shutdown before forced power-off (shipped: `180` s / 3 min)
 
-- **`BSS_SLEEP_START` / `BSS_SLEEP_END` / `BSS_SLEEP_MODE` / `BSS_SLEEP_GRACE`**: Sleep phase (shipped: suspend `22:00`→`22:30`). Opt-in — unset START/END/MODE to disable. See [Sleep Phase (optional)](#-sleep-phase-optional).
+- **`BSS_SLEEP_START` / `BSS_SLEEP_END` / `BSS_SLEEP_MODE` / `BSS_SLEEP_GRACE`**: Sleep phase (shipped: suspend `22:00`→`22:15`). Opt-in — unset START/END/MODE to disable. See [Sleep Phase (optional)](#-sleep-phase-optional).
 
 > [!IMPORTANT]
 > Make sure that the time window between `BSS_SHUTDOWN_START` and `BSS_SHUTDOWN_END` is your preferred "Bedtime Zone", otherwise the script may lock you out of your system during unexpected times. Both HHMM (e.g., `2130`) and HH:MM (e.g., `21:30`) time formats are supported.
@@ -185,7 +185,20 @@ The timer fires every minute around the clock. The script checks the
 configured windows itself and exits in the safe zone, so changing a window never
 requires touching the timer.
 
-### Failsafe window (09:00-10:00)
+Verify after deploying:
+
+``` shell
+systemd-analyze verify /etc/systemd/system/bedtime.timer
+systemctl list-timers bedtime.timer
+# Preview the next 5 fire times for a calendar spec:
+systemd-analyze calendar --iterations=5 "*-*-* *:*:00"
+```
+
+**Manual alternative** (without `install.sh`): copy `bedtime.service` and
+`bedtime.timer` to `/etc/systemd/system/`, then `sudo systemctl daemon-reload &&
+sudo systemctl enable --now bedtime.timer`.
+
+## Failsafe window (09:00-10:00)
 
 Every day from 09:00 to 10:00 nothing is enforced, whatever the config says: no
 sleep, no shutdown, no root-shell kill, no tamper protection, and the managed
@@ -193,16 +206,13 @@ PAM block is emptied (restored by the first tick after 10:00). This guarantees a
 way back in if a config blocks around the clock. The times are constants in
 `bedtime-lib.sh`.
 
-``` shell
-systemd-analyze verify /etc/systemd/system/bedtime.timer
-systemctl list-timers bedtime.timer
-# Preview the next 5 fire times for a calendar spec:
-systemd-analyze calendar --iterations=5 "*-*-* 00..06:00/5"
-```
-
-**Manual alternative** (without `install.sh`): copy `bedtime.service` and
-`bedtime.timer` to `/etc/systemd/system/`, then `sudo systemctl daemon-reload &&
-sudo systemctl enable --now bedtime.timer`.
+- The PAM block is emptied **before** the config is loaded, so this also works
+  when the config is broken (syntax error, empty `BSS_USER_NAME`, …) and the
+  tick or re-arm exits early.
+- With `BSS_REARM_ENFORCE_PAM=false` nothing re-asserts the block after 10:00,
+  so it stays empty.
+- The failsafe writes (emptying at 09:00, restoring at 10:00) never touch
+  `time.conf.bedtime.bak`, so it never ends up holding the emptied block.
 
 ## Fallback: Cron Job
 
@@ -232,6 +242,18 @@ sudo /opt/bin/bedtime-shutdown.sh --dry-run -vv
 cp /etc/bedtime-shutdown.conf /tmp/test-bedtime.conf
 editor /tmp/test-bedtime.conf
 /opt/bin/bedtime-shutdown.sh --config /tmp/test-bedtime.conf --dry-run -vv
+```
+
+A dry run never writes the sleep state, so consecutive dry runs cannot reach
+the re-sleep grace or the wake limit. To test those as a normal user, point
+`BSS_SLEEP_STATE_FILE` in the test config at a scratch file, write a state line
+by hand (`<window-date>T<sleep-start HHMM> <marker> [wake-epoch ...]`), and fake
+time and marker with the non-root test overrides:
+
+``` shell
+echo "$(date +%F)T2200 old:1 $(( $(date +%s) - 60 ))" > /tmp/sleep.state
+BSS_TEST_NOW=2205 BSS_TEST_MARKER=new:2 \
+  /opt/bin/bedtime-shutdown.sh --config /tmp/test-bedtime.conf --dry-run -vv
 ```
 
 ## Updating
@@ -266,6 +288,10 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 - `BSS_SLEEP_MODE`: Sleep mode — `suspend` | `hibernate` | `hybrid-sleep` | `suspend-then-hibernate`. Required to enable the sleep phase.
 
 - `BSS_SLEEP_GRACE`: Grace period in seconds before sleeping (default: 900 / 15 min). See [Sleep Phase (optional)](#-sleep-phase-optional).
+
+- `BSS_SLEEP_REGRACE`: Grace period in seconds before sleeping **again** in the same window, after a wake or reboot (default: 30). Short on purpose, but long enough for WiFi/Bluetooth to come back up.
+
+- `BSS_WAKE_LIMIT` / `BSS_WAKE_LIMIT_MINUTES`: That many wakes (any source, reboots included) within that many minutes of the same sleep window power the machine off without grace (defaults: `0` = off / 15). Wakes are detected via the kernel's suspend counter (`/sys/power/suspend_stats/success`) plus the boot id, so a failed suspend does not count. Verified with `suspend` only; plain `hibernate` may not update that counter, so wakes might not be counted there.
 
 - `BSS_SHUTDOWN_START`: Time when "Bedtime Zone" begins, in HHMM or HH:MM format (default: 2130 or 21:30)
 
