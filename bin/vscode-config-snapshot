@@ -29,8 +29,13 @@
 #
 # Bulk guard: Settings Sync has re-enabled two dozen extensions at once
 # (2026-10-26). When one run changes the enabled set of a profile by
-# BULK_MIN or more, the snapshot is still written (that is the evidence) but
-# the run exits 1, for the same alert. Expect it after your own big cleanups.
+# BULK_MIN or more, the snapshot is still written (that is the evidence) and
+# a desktop notification goes out. Only without a desktop session does the
+# run exit 1 instead (ntfy via OnFailure). Expect it after big cleanups.
+#
+# Layout check: runs 'vscode-profiles check --notify' after each snapshot. A
+# desktop notification appears only when a rule violation is new; it never
+# fails the run, so it never reaches ntfy.
 
 set -o errexit
 set -o pipefail
@@ -83,6 +88,12 @@ Usage: vscode-config-snapshot [-n] [-q] [TARGET_DIR]
   -n           dry run: show what would change, write nothing
   -q           quiet: only warnings and errors
 EOF
+}
+
+# Desktop notification; fails if none can be shown (no notify-send, no session).
+notify_desktop() {
+  command -v notify-send > /dev/null 2>&1 || return 1
+  timeout 10 notify-send -a vscode-config-snapshot "$1" "${2:-}" 2> /dev/null
 }
 
 has_secret() {
@@ -288,6 +299,22 @@ main() {
     p_msg "no changes"
   fi
   # }}} - Sync ------------------------------------------------------------------
+
+  # {{{ - Alerts ----------------------------------------------------------------
+  # Bulk change: desktop if possible; exit 1 (ntfy) only without a session.
+  if (( bulk && ! dry_run )) \
+      && notify_desktop "VS Code: bulk extension change" \
+           "Settings Sync? See: journalctl --user -u vscode-config-snapshot -n 20"; then
+    bulk=0
+  fi
+  # Layout rule check: notifies itself, only about new findings; never fails
+  # the run. python3 directly: uv is not on the systemd user PATH.
+  local tool
+  tool="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/vscode-profiles"
+  if (( ! dry_run )) && [[ -f "${tool}" ]]; then
+    python3 "${tool}" check --notify --quiet || true
+  fi
+  # }}} - Alerts ----------------------------------------------------------------
 
   (( blocked == 0 && bulk == 0 )) || return 1
 }

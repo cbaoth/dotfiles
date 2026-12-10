@@ -4,7 +4,7 @@ hosts: [motoko]
 status: workaround
 revisit: when puppet is back online
 tags: [vscode, settings-sync, profiles, extensions]
-updated: 2026-11-13
+updated: 2026-12-10
 ---
 
 # VS Code extensions reappear and re-enable after cleanup
@@ -148,3 +148,29 @@ install them.
 
 Tools: `bin/vscode-profiles`, `bin/vscode-config-snapshot`,
 `setup/vscode/README.md`.
+
+## 2026-12-10 — health check: drift by hand, not by sync
+
+No enabled-set change in the hourly snapshots between 2026-11-11 and today;
+puppet stayed offline. What had drifted was my own doing:
+
+- `jhhtaylor.tabstronaut`: installed into two profiles by hand (11-04,
+  11-05), never into Default, so `rebuild-default` rightly saw it as
+  situational. Now flagged.
+- `ms-python.python` + `debugpy`: flagged at 11-10 21:36 but left disabled in
+  Default, with own copies still in two profiles. Probably a click on one of
+  the Python environment prompts. Now flagged, enabled, deduplicated.
+- 49 situational extensions still sat in Default as unflagged, disabled
+  copies. `rebuild-default` left them there; they are exactly what sync
+  re-enabled on 10-26.
+
+Changed so drift shows up on its own:
+
+- **Layout rule** (`setup/vscode/README.md`): Default holds flagged
+  extensions only. `vscode-profiles check` reports violations,
+  `check --fix` repairs the unambiguous ones.
+- `vscode-config-snapshot` runs the check hourly; a *new* finding gives a
+  desktop notification, never ntfy.
+- The bulk guard now also notifies on the desktop and exits 0; only without
+  a desktop session does it exit 1 (ntfy). ntfy stays for the credential
+  block, which does not resolve itself.

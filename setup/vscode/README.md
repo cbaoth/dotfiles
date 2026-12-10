@@ -11,10 +11,27 @@ One directory per host, one `<profile>.list` per VS Code profile, written by
 
 No versions, so extension updates do not show up as changes.
 
+## The layout rule
+
+**Default holds flagged extensions only.**
+
+- Wanted everywhere: install in Default, then *Apply Extension to all
+  Profiles*. Then nowhere else.
+- Wanted in some profiles: install only there, never in Default.
+- Parked (kept, unused): only in Default, unflagged and disabled
+  (`vscode-profiles park`).
+
+`vscode-profiles check` reports violations. `dup`, `shadow` and `promote`
+are fixed by `check --fix --apply` (VS Code closed); `flag-disabled` and
+`default-only` need a decision. The hourly `vscode-config-snapshot` runs the
+check and shows a desktop notification when a finding is new, never via
+ntfy.
+
 Only hosts whose extension lists may be public go here. Work machines do
 not: compare there without committing anything.
 
 ```bash
+vscode-profiles check                                 # layout rule violations
 vscode-profiles diff                                  # live vs. this host's lists
 vscode-profiles diff live ~/dotfiles/setup/vscode/motoko   # e.g. at work vs. home
 vscode-profiles export                                # refresh after a cleanup

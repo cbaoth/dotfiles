@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Maintain VS Code profile extensions: list, compare, park, purge, dedupe.
+"""Maintain VS Code profile extensions: list, check, compare, park, purge, dedupe.
 
 How VS Code stores this (verified on 1.145; nothing here is public API):
 
@@ -56,6 +56,8 @@ BACKUP_ROOT = (
     Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "vscode-profiles" / "backups"
 )
 BACKUPS_KEPT = 10
+# Findings of the last 'check --notify' run: notify only about new ones.
+CHECK_STATE = BACKUP_ROOT.parent / "check-findings.txt"
 LIST_SUFFIX = ".list"
 
 # {{{ = DATA MODEL ============================================================
@@ -564,6 +566,119 @@ def cmd_rebuild_default(setup: Setup, args: argparse.Namespace) -> int:
     return _finish(plan, args)
 
 
+@dataclass(frozen=True)
+class Finding:
+    """One violation of the layout rule (see cmd_check)."""
+
+    rule: str
+    ext: str
+    detail: str
+    fixable: bool
+
+    @property
+    def key(self) -> str:
+        return f"{self.rule} {self.ext}"
+
+
+def find_violations(setup: Setup) -> list[Finding]:
+    """Check the layout rule: Default holds flagged (common) extensions only.
+
+    common       flagged in Default, enabled in every profile, no own copies
+    situational  own copy only in the profiles that use it, absent from Default
+    parked       only in Default, unflagged and disabled, nowhere else (allowed)
+    """
+    d, profs = setup.default, setup.profiles[1:]
+    app = setup.app_ids()
+    out: list[Finding] = []
+    for i in sorted(app):
+        if off := [p.name for p in setup.profiles if i in p.disabled]:
+            out.append(Finding("flag-disabled", i, f"flagged but disabled in: {', '.join(off)}", False))
+        if dups := [p.name for p in profs if i in p.entries]:
+            out.append(Finding("dup", i, f"flagged and own copy in: {', '.join(dups)}", True))
+    for i in sorted(set(d.entries) - app):
+        users = [p.name for p in profs if i in p.entries]
+        if users:
+            out.append(Finding("shadow", i, f"unflagged copy in Default, used by: {', '.join(users)}", True))
+        elif i not in d.disabled:
+            out.append(Finding("default-only", i, "enabled in Default only: flag it, or park/purge it", False))
+    if profs:
+        everywhere = set.intersection(*(setup.enabled(p) for p in profs))
+        for i in sorted(setup.dep_closure(everywhere) - app):
+            out.append(Finding("promote", i, "enabled in every profile but not flagged", True))
+    return out
+
+
+def plan_fixes(setup: Setup, findings: list[Finding]) -> Plan:
+    """Edits for the fixable findings; the others need a decision."""
+    plan = Plan(setup)
+    d, profs = setup.default, setup.profiles[1:]
+    for f in findings:
+        i = f.ext
+        if f.rule == "dup":
+            for p in profs:
+                if i in p.entries:
+                    plan[p].remove.add(i)
+        elif f.rule == "shadow":
+            plan[d].remove.add(i)
+            if i in d.disabled:
+                plan[d].enable.add(i)  # drop the stale disabled entry
+        elif f.rule == "promote":
+            if i in d.entries:
+                plan[d].flag[i] = True
+            else:
+                entry = json.loads(json.dumps(setup.entry(i)))
+                entry.setdefault("metadata", {})["isApplicationScoped"] = True
+                plan[d].add[i] = entry
+            if i in d.disabled:
+                plan[d].enable.add(i)
+            for p in profs:
+                if i in p.entries:
+                    plan[p].remove.add(i)
+    return plan
+
+
+def cmd_check(setup: Setup, args: argparse.Namespace) -> int:
+    """Report violations of the layout rule; exit 1 if there are any."""
+    findings = find_violations(setup)
+    if args.notify:
+        _notify_new(findings)
+    if args.fix:
+        if not any(f.fixable for f in findings):
+            print("nothing fixable" if findings else "no findings")
+        else:
+            return _finish(plan_fixes(setup, findings), args)
+    elif not args.quiet:
+        width = max((len(f.rule) for f in findings), default=0)
+        for f in findings:
+            print(f"{f.rule:<{width}}  {f.ext}  ({f.detail}){'' if f.fixable else '  [decide]'}")
+        n_fix = sum(f.fixable for f in findings)
+        if not findings:
+            print("ok: Default holds only flagged extensions, no duplicates")
+        elif n_fix:
+            print(f"\n{len(findings)} findings; fix {n_fix}: vscode-profiles check --fix (dry run), then --apply")
+    return 1 if findings else 0
+
+
+def _notify_new(findings: list[Finding]) -> None:
+    """Desktop notification, only when a finding appears that the last run did not have."""
+    state = CHECK_STATE
+    old = set(state.read_text().split("\n")) if state.is_file() else set()
+    new = {f.key for f in findings}
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("\n".join(sorted(new)))
+    if not (new - old) or not shutil.which("notify-send"):
+        return
+    body = "\n".join(f"{f.rule}: {f.ext}" for f in findings[:6])
+    if len(findings) > 6:
+        body += f"\n… and {len(findings) - 6} more"
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            ["notify-send", "-a", "vscode-profiles", f"VS Code profiles: {len(findings)} issue(s)",
+             f"{body}\n\nvscode-profiles check"],
+            capture_output=True, timeout=10, check=False,
+        )
+
+
 def cmd_apply(setup: Setup, args: argparse.Namespace) -> int:
     """Make DST's installed and enabled extensions match SRC's."""
     src, dst = setup.profile(args.src), setup.profile(args.dst)
@@ -744,6 +859,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     sp.add_argument("-p", "--profile", action="append", help="only this profile column (repeatable)")
     sp.add_argument("--parked", action="store_true", help="only parked extensions")
     sp.set_defaults(func=cmd_list)
+
+    sp = changing(sub.add_parser("check", help="check the rule: Default holds flagged extensions only"))
+    sp.add_argument("--fix", action="store_true", help="plan fixes for dup, shadow and promote findings")
+    sp.add_argument("--notify", action="store_true", help="desktop notification when a new finding appears")
+    sp.add_argument("-q", "--quiet", action="store_true", help="no report, exit status only")
+    sp.set_defaults(func=cmd_check)
 
     sp = changing(sub.add_parser("purge", help="uninstall from Default and every profile"))
     sp.add_argument("ids", nargs="+", metavar="ID")
