@@ -50,4 +50,5 @@
 # --audio-format only transcodes when the source isn't already opus (most
 # YouTube audio already is), so this is "free" in the common case.
 # Usage: yt-dlp --my-yt-archive-audio <url>
---alias my-yt-archive-audio '--my-commons --my-yt-output-full -x --audio-format opus'
+--alias my-yt-archive-audio,-X '--my-commons --my-yt-output-full -x --audio-format opus'
+
