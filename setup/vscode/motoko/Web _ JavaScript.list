@@ -39,7 +39,7 @@ heybourn.headwind	enabled	own
 hilleer.yaml-plus-json	enabled	own
 idered.npm	enabled	own
 ionutvmi.path-autocomplete	enabled	app
-jhhtaylor.tabstronaut	enabled	own
+jhhtaylor.tabstronaut	enabled	app
 letmaik.git-tree-compare	enabled	app
 luisbrose.force-push-button	enabled	app
 macieklad.tailwind-sass-syntax	enabled	own
@@ -47,6 +47,8 @@ mdickin.markdown-shortcuts	enabled	app
 mechatroner.rainbow-csv	enabled	app
 motivesoft.vscode-tab-menu-extras	enabled	own
 ms-azuretools.vscode-containers	enabled	app
+ms-python.debugpy	enabled	app
+ms-python.python	enabled	app
 ms-python.vscode-pylance	enabled	app
 ms-vscode-remote.remote-containers	enabled	app
 ms-vscode-remote.remote-ssh	enabled	app

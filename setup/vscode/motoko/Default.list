@@ -43,6 +43,7 @@ humao.rest-client	disabled	own
 idered.npm	disabled	own
 ionutvmi.path-autocomplete	enabled	app
 ionutvmi.reg	disabled	own
+jhhtaylor.tabstronaut	enabled	app
 joelday.papyrus-lang-vscode	disabled	own
 letmaik.git-tree-compare	enabled	app
 luisbrose.force-push-button	enabled	app
@@ -53,9 +54,9 @@ mechatroner.rainbow-csv	enabled	app
 moshfeu.diff-merge	disabled	own
 motivesoft.vscode-tab-menu-extras	disabled	own
 ms-azuretools.vscode-containers	enabled	app
-ms-python.debugpy	disabled	own
-ms-python.python	disabled	own
-ms-python.vscode-pylance	disabled	app
+ms-python.debugpy	enabled	app
+ms-python.python	enabled	app
+ms-python.vscode-pylance	enabled	app
 ms-vscode-remote.remote-containers	enabled	app
 ms-vscode-remote.remote-ssh	enabled	app
 ms-vscode-remote.remote-ssh-edit	enabled	app

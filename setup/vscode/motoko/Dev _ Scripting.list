@@ -31,7 +31,7 @@ growthjack.claude-code-usage	enabled	app
 hilleer.yaml-plus-json	enabled	own
 humao.rest-client	enabled	own
 ionutvmi.path-autocomplete	enabled	app
-jhhtaylor.tabstronaut	enabled	own
+jhhtaylor.tabstronaut	enabled	app
 letmaik.git-tree-compare	enabled	app
 luisbrose.force-push-button	enabled	app
 mdickin.markdown-shortcuts	enabled	app
@@ -40,9 +40,9 @@ monadica.elisp-vscode-grammar	enabled	own
 moshfeu.diff-merge	enabled	own
 motivesoft.vscode-tab-menu-extras	enabled	own
 ms-azuretools.vscode-containers	enabled	app
-ms-python.debugpy	enabled	own
-ms-python.python	enabled	own
-ms-python.vscode-pylance	enabled	own+app
+ms-python.debugpy	enabled	app
+ms-python.python	enabled	app
+ms-python.vscode-pylance	enabled	app
 ms-vscode-remote.remote-containers	enabled	app
 ms-vscode-remote.remote-ssh	enabled	app
 ms-vscode-remote.remote-ssh-edit	enabled	app
