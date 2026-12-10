@@ -116,8 +116,9 @@ chord with the rest of Extend, and physical modifiers pass through:
 
 A NumPad on the right hand, navigation on the left. keyd composite layer
 `[extend+altgr]`. Its bindings drop AltGr; physical Shift/Ctrl/Super still
-apply (Shift+Ext2+S = Shift+Down). Every Extend1 binding outside the F-row is
-bound here too, so nothing falls through with AltGr attached.
+apply (Shift+Ext2+S = Shift+Down). Every key Extend1 binds is bound here too,
+the media keys included, so nothing falls through with AltGr attached (sway
+ignores AltGr+`XF86AudioRaiseVolume`).
 
 `numpad:mac` keeps KP keys on digits. Windows types `=` for KP=.
 

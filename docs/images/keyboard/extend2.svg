@@ -169,69 +169,69 @@ rect.noop { fill: #2a2a2a; }
 <rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key cmd"/>
 <text x="0" y="-4" class="key cmd tap"><tspan style="font-size: 88%">CapsLock</tspan></text>
 </g>
-<g transform="translate(120, 30)" class="key trans keypos-1">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Play</text>
+<g transform="translate(120, 30)" class="key media keypos-1">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Play</text>
 </g>
-<g transform="translate(180, 30)" class="key trans keypos-2">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Prev</text>
+<g transform="translate(180, 30)" class="key media keypos-2">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Prev</text>
 </g>
-<g transform="translate(240, 30)" class="key trans keypos-3">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Next</text>
+<g transform="translate(240, 30)" class="key media keypos-3">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Next</text>
 </g>
-<g transform="translate(300, 30)" class="key trans keypos-4">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Stop</text>
+<g transform="translate(300, 30)" class="key media keypos-4">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Stop</text>
 </g>
-<g transform="translate(375, 30)" class="key trans keypos-5">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Mute</text>
+<g transform="translate(375, 30)" class="key media keypos-5">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Mute</text>
 </g>
-<g transform="translate(435, 30)" class="key trans keypos-6">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Vol−</text>
+<g transform="translate(435, 30)" class="key media keypos-6">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Vol−</text>
 </g>
-<g transform="translate(495, 30)" class="key trans keypos-7">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Vol+</text>
+<g transform="translate(495, 30)" class="key media keypos-7">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Vol+</text>
 </g>
-<g transform="translate(555, 30)" class="key trans keypos-8">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Media</text>
+<g transform="translate(555, 30)" class="key media keypos-8">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Media</text>
 </g>
-<g transform="translate(630, 30)" class="key trans keypos-9">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">
+<g transform="translate(630, 30)" class="key media keypos-9">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">
 <tspan x="0" dy="-0.6em">Web</tspan><tspan x="0" dy="1.2em">Home</tspan>
 </text>
 </g>
-<g transform="translate(690, 30)" class="key trans keypos-10">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Search</text>
+<g transform="translate(690, 30)" class="key media keypos-10">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Search</text>
 </g>
-<g transform="translate(750, 30)" class="key trans keypos-11">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">
+<g transform="translate(750, 30)" class="key media keypos-11">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">
 <tspan x="0" dy="-0.6em">My</tspan><tspan x="0" dy="1.2em">PC</tspan>
 </text>
 </g>
-<g transform="translate(810, 30)" class="key trans keypos-12">
-<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key trans side"/>
-<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key trans"/>
-<text x="0" y="-4" class="key trans tap">Calc</text>
+<g transform="translate(810, 30)" class="key media keypos-12">
+<rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key media side"/>
+<rect rx="4" ry="4" x="-22" y="-26" width="44" height="44" class="key media"/>
+<text x="0" y="-4" class="key media tap">Calc</text>
 </g>
 <g transform="translate(30, 105)" class="key noop keypos-13">
 <rect rx="6" ry="6" x="-28" y="-28" width="56" height="56" class="key noop side"/>
