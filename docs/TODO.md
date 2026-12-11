@@ -430,6 +430,14 @@ Extend runs on keyd since 2026-12-09 (before: XKB `custom(extend)`, from
       change, virtual extra mouse buttons (Ext+Btn1/2/3 → 6/7/8), or a mouse
       thumb button as the layer key. Probably needs libinput/sway config or an
       evdev remapper, not XKB
+- [ ] [M] **VS Code navigation keys mirroring sway** (idea 2026-12-10, rough):
+      bindings for focusing and moving editors, groups, panels etc. that follow
+      the same pattern as the new sway workspace/container bindings
+      (`docs/reference/sway-window-management.md`), with different modifiers.
+      Builds on the recent changes: the new sway key pattern, and Extend on
+      keyd now working almost fully in VS Code/Electron (only Compose is
+      missing, which is fine). Mind the AltGr-safe item above when choosing
+      modifiers.
 
 ## Window Placement & Layout Persistence
 
