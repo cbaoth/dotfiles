@@ -69,8 +69,8 @@ BSS_DAY_RESET="05:00"   # day boundary for the allowance ledger (and daily usage
   (see [Allowance](#-allowance-bounded-extra-time)). A shift that reaches the
   zone's end disables that zone for the day.
 - **`bedtime-status`** (user command, no sudo) shows the active level, the next
-  suspend/shutdown and today's zones with grants applied; `-a` also lists the
-  zones already over.
+  suspend/shutdown, the usage counters and today's zones with grants applied;
+  `-a` also lists the zones already over.
 
 ## Suspend zones
 
@@ -97,6 +97,35 @@ systemd version that supports it, symmetric with the shutdown path's
 > swap/resume (and, on Nvidia, VRAM-preservation) that **you** must set up first
 > — that is out of scope here. The mode keyword is accepted; the prerequisites
 > are your responsibility.
+
+## Usage limits (session break + daily cap)
+
+Clock zones alone do not stop a six-hour stretch at the PC. A usage counter,
+updated by the same 1-minute tick, adds two limits:
+
+```bash
+BSS_SESSION_MAX=120          # minutes of use, then a forced break (0 = off)
+BSS_SESSION_BREAK=30         # length of the forced break
+BSS_SESSION_LEVEL="suspend"  # level of the forced break
+BSS_DAILY_MAX=360            # minutes of use per day (from BSS_DAY_RESET), 0 = off
+BSS_DAILY_LEVEL="suspend"    # level from the daily limit until BSS_DAY_RESET
+BSS_LIMIT_NOSUDO_BEFORE=15   # sudo denied in the last 15 min before a limit
+BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything suspends
+```
+
+- **What counts:** all time between two ticks, idle time included. Only time
+  asleep or powered off is a pause: the kernel's suspend counter or the boot id
+  changed. A stopped timer is not a pause: the next tick counts the whole gap.
+- **New session:** after the forced break, or after sleeping / being off for
+  `BSS_SESSION_BREAK` minutes or more (a suspend zone like the lunch break
+  counts). A reboot alone keeps the session and a running break.
+- **Reached limits become zones** (`break`, `daily`, and `limit` for the
+  nosudo lead-in), so PAM, the root-shell kill, tamper protection, suspend and
+  the wake limit treat them like configured zones. `bedtime-status` lists them.
+- **Warnings** go out `BSS_WARN_BEFORE` minutes before a zone at level suspend
+  or higher starts, and before the session or daily limit is reached.
+- The counter keeps running in the failsafe window; only enforcement is lifted.
+  State: `/var/lib/bedtime-shutdown/usage.state` (root only).
 
 # 🛠️ Installation & Setup
 
@@ -154,7 +183,9 @@ Key settings to customize:
 
 - **`BSS_ZONES`**: All enforced windows, one line each (see *Zones* above)
 
-- **`BSS_DAY_RESET`**: Day boundary for allowance grants (shipped: `05:00`)
+- **`BSS_DAY_RESET`**: Day boundary for allowance grants and the daily usage limit (shipped: `05:00`)
+
+- **`BSS_SESSION_MAX` / `BSS_DAILY_MAX`**: Usage limits in minutes (shipped: 120 with a 30-minute break, 360 per day)
 
 - **`BSS_GRACE_PERIOD_USER`**: Time to save work before shutdown (shipped: `60` s — kept short because a suspend zone precedes it)
 
@@ -282,7 +313,7 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 
 - `BSS_ZONES`: Enforced windows, one `"START END LEVEL [tag=NAME]"` line each. Levels: `locked`, `nosudo`, `nologin`, `suspend`, `shutdown` (cumulative, strictest wins). See *Zones* at the top.
 
-- `BSS_DAY_RESET`: Day boundary (HH:MM) for allowance grants (default: `05:00`).
+- `BSS_DAY_RESET`: Day boundary (HH:MM) for allowance grants and the daily usage limit (default: `05:00`).
 
 - `BSS_SLEEP_MODE`: Sleep mode of suspend zones — `suspend` | `hibernate` | `hybrid-sleep` | `suspend-then-hibernate` (default and fallback for an unknown value: `suspend`).
 
@@ -291,6 +322,14 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 - `BSS_SLEEP_REGRACE`: Grace period in seconds before sleeping **again** in the same zone, after a wake or reboot (default: 30). Short on purpose, but long enough for WiFi/Bluetooth to come back up.
 
 - `BSS_WAKE_LIMIT` / `BSS_WAKE_LIMIT_MINUTES`: That many wakes (any source, reboots included) within that many minutes of the same suspend zone power the machine off without grace (defaults: `0` = off / 15). Wakes are detected via the kernel's suspend counter (`/sys/power/suspend_stats/success`) plus the boot id, so a failed suspend does not count. Verified with `suspend` only; plain `hibernate` may not update that counter, so wakes might not be counted there.
+
+- `BSS_SESSION_MAX` / `BSS_SESSION_BREAK` / `BSS_SESSION_LEVEL`: Session limit in minutes of use (0 = off), the forced break after it, and the break's level (defaults: 0 / 30 / `suspend`). See *Usage limits* at the top.
+
+- `BSS_DAILY_MAX` / `BSS_DAILY_LEVEL`: Daily limit in minutes of use (0 = off) and the level until the next `BSS_DAY_RESET` (defaults: 0 / `suspend`).
+
+- `BSS_LIMIT_NOSUDO_BEFORE`: Deny sudo this many minutes before a usage limit (default: 0 = off).
+
+- `BSS_WARN_BEFORE`: Minutes before a suspend/shutdown to notify, space separated (default: `"10 3 1"`, `""` = off).
 
 - `BSS_PAM_BLOCK`: Optional extra `time.conf` lines, written verbatim after the zone rules (default: empty).
 

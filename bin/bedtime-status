@@ -96,6 +96,33 @@ done
 in_failsafe=false
 (( now >= fs_start && now < fs_end )) && in_failsafe=true
 
+# Usage limits: remaining minutes, and the limit as a "next" candidate when it
+# comes before the next zone (it ends in suspend/shutdown).
+declare -i s_max=${S[SESSION_MAX]:-0} s_used=${S[SESSION_USED]:-0} d_max=${S[DAILY_MAX]:-0} d_used=${S[DAILY_USED]:-0}
+declare -i left
+declare brk="${S[BREAK_UNTIL]:-}"
+declare -a usage_lines=()
+if (( s_max > 0 )); then
+  if [[ -n "$brk" ]]; then
+    usage_lines+=("session: forced break until ${brk}")
+  else
+    left=$(( s_max > s_used ? s_max - s_used : 0 ))
+    usage_lines+=("session: $(dur "$s_used") used, $(dur "$left") left (limit $(dur "$s_max"), then a ${S[SESSION_BREAK]:-30}m break)")
+    if (( $(level_num "${S[SESSION_LEVEL]:-suspend}") >= 4 && left > 0 )) && (( next_off < 0 || now_off + left < next_off )); then
+      next_off=$(( now_off + left ))
+      next_text="${S[SESSION_LEVEL]:-suspend} at $(fmt $(( now + left ))) (session limit, in $(dur "$left"))"
+    fi
+  fi
+fi
+if (( d_max > 0 )); then
+  left=$(( d_max > d_used ? d_max - d_used : 0 ))
+  usage_lines+=("day:     $(dur "$d_used") used, $(dur "$left") left (limit $(dur "$d_max"))")
+  if (( $(level_num "${S[DAILY_LEVEL]:-suspend}") >= 4 && left > 0 )) && (( next_off < 0 || now_off + left < next_off )); then
+    next_off=$(( now_off + left ))
+    next_text="${S[DAILY_LEVEL]:-suspend} at $(fmt $(( now + left ))) (daily limit, in $(dur "$left"))"
+  fi
+fi
+
 echo "Bedtime status $(fmt "$now") (snapshot ${age} min old; day starts $(fmt "$reset"))"
 if [[ "$in_failsafe" == true ]]; then
   echo "  now:   failsafe window ${fs_a}-${fs_b}: nothing enforced"
@@ -104,6 +131,7 @@ else
 fi
 [[ -n "$next_text" ]] && echo "  next:  $next_text"
 (( age > 5 )) && echo "  WARNING: snapshot is ${age} min old - is bedtime.timer running?"
+for line in "${usage_lines[@]}"; do echo "  ${line}"; done
 echo
 echo "Zones today:"
 while IFS='|' read -r _ state text; do

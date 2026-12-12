@@ -262,7 +262,6 @@ main() {
   _allowance_load       # so the zones reflect an active extension grant, if any
   _zones_load
   _zones_report_problems
-  if declare -F _usage_load >/dev/null; then _usage_load && _usage_zones; fi
   _reassert_pam
   _write_status
 

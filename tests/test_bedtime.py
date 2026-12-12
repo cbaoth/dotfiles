@@ -366,6 +366,123 @@ def test_wakes_counted_per_zone(bt: Bedtime) -> None:
 # }}} - Sleep state ----------------------------------------------------------
 
 
+# {{{ - Usage limits ---------------------------------------------------------
+USAGE_TICK = "_allowance_load; _usage_tick >/dev/null; _zones_load"
+
+
+def usage_state(bt: Bedtime) -> list[str]:
+    """DAY DAY_USED SESSION_USED LAST MARKER BREAK_START BREAK_UNTIL DAILY_HIT"""
+    return (bt.tmp / "usage.state").read_text().split()
+
+
+def set_usage(bt: Bedtime, at: int, session_min: int, day_min: int, marker: str = "a:0", brk: int = 0) -> None:
+    """Write a usage state as if the last tick ran at AT."""
+    until = at + 30 * 60 if brk else 0
+    (bt.tmp / "usage.state").write_text(
+        f"{DAY:%Y-%m-%d} {day_min * 60} {session_min * 60} {at} {marker} {brk and at} {until} 0\n"
+    )
+
+
+def test_usage_counts_awake_time(bt: Bedtime) -> None:
+    bt.lib(USAGE_TICK, epoch("14:30"), "a:0")  # first tick only starts the clock
+    assert usage_state(bt)[1:3] == ["0", "0"]
+    bt.lib(USAGE_TICK, epoch("14:31"), "a:0")
+    bt.lib(USAGE_TICK, epoch("15:31"), "a:0")  # timer stopped for an hour: still counts
+    assert usage_state(bt)[1:3] == ["3660", "3660"]
+
+
+def test_usage_sleep_is_a_pause(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=60, day_min=60)
+    bt.lib(USAGE_TICK, epoch("14:50"), "a:1")  # suspended 20 min: not counted, session kept
+    assert usage_state(bt)[1:3] == ["3600", "3600"]
+    bt.lib(USAGE_TICK, epoch("15:30"), "b:0")  # off for 40 min >= break: new session
+    assert usage_state(bt)[1:3] == ["3600", "0"]
+
+
+def test_usage_day_rolls_at_day_reset(bt: Bedtime) -> None:
+    set_usage(bt, epoch("04:58", 1), session_min=10, day_min=300)
+    bt.lib(USAGE_TICK, epoch("05:01", 1), "a:0")
+    state = usage_state(bt)
+    assert state[0] == "2026-12-15"
+    assert state[1] == "180"  # the gap counts for the new day
+
+
+def test_session_limit_forces_break(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=119, day_min=119)
+    code = USAGE_TICK + '; _zone_level_now; echo "$(_level_name "$ZONE_LVL") $(_zone_window_id "$ZONE_IDX")"'
+    out = bt.lib(code, epoch("14:31"), "a:0").splitlines()[-1]
+    assert out == f"suspend {DAY:%Y-%m-%d}T1431-break"
+    assert "systemctl suspend -i" in bt.tick(epoch("14:45"), "a:0")
+    bt.lib(USAGE_TICK, epoch("14:50"), "b:0")  # reboot inside the break: break stays
+    assert bt.level(epoch("14:50")) == "suspend"
+    bt.lib(USAGE_TICK, epoch("15:01"), "b:0")
+    assert usage_state(bt)[2] == "0"
+    assert bt.level(epoch("15:01")) == "none"
+
+
+def test_session_break_renders_pam_rule(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=119, day_min=0)
+    bt.lib(USAGE_TICK + "; _reassert_pam >/dev/null", epoch("14:31"), "a:0")
+    assert f"*; *; {USER}; !Al1431-1501" in bt.pam_rules()
+
+
+def test_daily_limit_blocks_until_day_reset(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=0, day_min=359)
+    bt.lib(USAGE_TICK + "; _reassert_pam >/dev/null", epoch("14:31"), "a:0")
+    assert f"*; *; {USER}; !Al1431-0500" in bt.pam_rules()
+    assert bt.level(epoch("15:00")) == "suspend"
+    bt.lib(USAGE_TICK, epoch("05:00", 1), "b:0")  # next day: counter and zone reset
+    assert usage_state(bt)[1] == "0"
+    assert bt.level(epoch("14:30", 1)) == "none"
+
+
+def test_nosudo_before_limit_is_stable(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=104, day_min=0)
+    bt.lib(USAGE_TICK + "; _reassert_pam >/dev/null", epoch("14:31"), "a:0")  # 15 min left
+    rule = f"sudo; *; {USER}; !Al1431-1516"  # limit at 14:46: from 15 min before, through the break
+    assert rule in bt.pam_rules()
+    bt.lib(USAGE_TICK + "; _reassert_pam >/dev/null", epoch("14:32"), "a:0")
+    assert rule in bt.pam_rules()
+    assert bt.level(epoch("14:32")) == "nosudo"
+
+
+@pytest.mark.parametrize(
+    ("hhmm", "session_min", "expected"),
+    [
+        ("11:50", 0, "10 suspend zone 12:00-14:00"),
+        ("11:57", 0, "3 suspend zone 12:00-14:00"),
+        ("14:30", 110, "10 suspend session limit, then a 30 min break"),
+        ("16:25", 110, "5 suspend zone 16:30-18:30"),  # the earlier one wins
+    ],
+)
+def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, expected: str) -> None:
+    set_usage(bt, epoch(hhmm), session_min=session_min, day_min=0)
+    assert bt.lib("_allowance_load; _zones_load; _usage_next_rise", epoch(hhmm), "a:0").strip() == expected
+
+
+def test_tick_warns_before_suspend(bt: Bedtime) -> None:
+    assert "Warning: suspend in 10 min (zone 12:00-14:00)" in bt.tick(epoch("11:50"))
+    assert "Warning:" not in bt.tick(epoch("11:51"))
+    assert "Warning: suspend in 1 min (zone 22:00-07:00)" in bt.tick(epoch("21:59"))
+    assert "Warning:" not in bt.tick(epoch("22:05"))  # already suspending: no countdown
+
+
+def test_usage_config_problems_are_reported(bt: Bedtime) -> None:
+    bt.extra = 'BSS_SESSION_LEVEL="bogus"\nBSS_WARN_BEFORE="10 x"'
+    out = bt.lib('_allowance_load; _zones_load; printf "%s\\n" "${ZONE_PROBLEMS[@]}"', epoch("14:30"))
+    assert "BSS_SESSION_LEVEL ['bogus']" in out
+    assert "BSS_WARN_BEFORE: 'x' ignored" in out
+
+
+def test_usage_off_when_limits_zero(bt: Bedtime) -> None:
+    bt.extra = "BSS_SESSION_MAX=0\nBSS_DAILY_MAX=0"
+    bt.lib(USAGE_TICK, epoch("14:30"), "a:0")
+    assert not (bt.tmp / "usage.state").exists()
+
+
+# }}} - Usage limits ---------------------------------------------------------
+
+
 # {{{ - bedtime-status -------------------------------------------------------
 STATUS_CMD = Path(__file__).resolve().parent.parent / "bin" / "bedtime-status"
 
@@ -382,6 +499,22 @@ def test_status_lists_all_zones(bt: Bedtime) -> None:
     assert "Zones today:" in result.stdout
     for zone in ("12:00-14:00  suspend", "19:00-07:00  nosudo [sudo]", "22:15-07:00  shutdown [night]"):
         assert zone in result.stdout
+
+
+def test_status_shows_usage(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=60, day_min=90)
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("14:30"))
+    out = run_status(bt).stdout
+    assert "session: 1h00 used, 1h00 left (limit 2h00, then a 30m break)" in out
+    assert "day:     1h30 used, 4h30 left (limit 6h00)" in out
+
+
+def test_status_shows_forced_break(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=119, day_min=0)
+    bt.lib(USAGE_TICK + "; _write_status", epoch("14:31"), "a:0")
+    out = run_status(bt, "-a").stdout
+    assert "session: forced break until 15:01" in out
+    assert "14:31-15:01  suspend (break)" in out
 
 
 def test_status_rejects_old_format(bt: Bedtime) -> None:

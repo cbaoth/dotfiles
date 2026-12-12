@@ -659,7 +659,11 @@ _run_sleep_sequence() {
   fi
 
   local warning=""
-  (( wake_limit > 0 && wakes > 0 )) && warning=" Wake ${wakes}/${wake_limit}: at ${wake_limit} the machine powers off."
+  case "${ZONE_SRC[idx]}" in
+    break) warning=" Session limit: break until $(_usage_until_text)." ;;
+    daily) warning=" Daily limit reached: blocked until $(_format_time "${BSS_DAY_RESET:-05:00}")." ;;
+  esac
+  (( wake_limit > 0 && wakes > 0 )) && warning+=" Wake ${wakes}/${wake_limit}: at ${wake_limit} the machine powers off."
   _log "Notifying user. Sleep grace period: ${grace} seconds (wakes: ${wakes})"
   _notify_user "Going to sleep in ${grace} seconds (${BSS_SLEEP_MODE}). Save your work.${warning}"
 
@@ -800,6 +804,35 @@ _process_bedtime_request() {
   _do rm -f "$req"
 }
 
+# Notify about usage limits: once when a limit is reached and nothing suspends
+# right away (the sleep sequence explains itself otherwise), and BSS_WARN_BEFORE
+# minutes before anything suspends or powers off. One tick per minute, so each
+# warning fires once without any state.
+_usage_warn() {
+  local -ri level=$1
+  (( level < BSS_LVL_SUSPEND )) || return 0
+  case "$USAGE_EVENT" in
+    break) _notify_user "Session limit reached: break until $(_usage_until_text) ($(_level_name "$USAGE_SESSION_LVL"))." ;;
+    daily) _notify_user "Daily limit reached: blocked until $(_format_time "${BSS_DAY_RESET:-05:00}") ($(_level_name "$USAGE_DAILY_LVL"))." ;;
+  esac
+  local next mins what reason w
+  next=$(_usage_next_rise)
+  [[ -n "$next" ]] || return 0
+  read -r mins what reason <<<"$next"
+  for w in "${USAGE_WARN[@]}"; do
+    if (( w == mins )); then
+      _log "Warning: ${what} in ${mins} min (${reason})."
+      _notify_user --urgency=normal "${what^} in ${mins} min (${reason})."
+      return 0
+    fi
+  done
+}
+
+# HH:MM the forced break ends.
+_usage_until_text() {
+  _format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_BREAK_UNTIL")")"
+}
+
 # Main function: acquire the lock, load the zones, apply grants, re-render PAM,
 # then enforce the strictest zone active right now.
 main() {
@@ -811,16 +844,16 @@ main() {
   _acquire_lock
   _log_debug "Configuration: User=$BSS_USER_NAME, Grace periods: user=${BSS_GRACE_PERIOD_USER}s, system=${BSS_GRACE_PERIOD_SYSTEM}s, sleep=${BSS_SLEEP_GRACE}s"
 
-  # Allowance + zones + PAM, every tick: load the ledger and zones, apply pending
-  # requests (then reload the zones, so a grant shifts them at once), re-render
-  # time.conf and publish the status snapshot.
+  # Allowance + usage + zones + PAM, every tick: load the ledger and zones, apply
+  # pending requests, count usage, then reload the zones (so a grant or a reached
+  # limit applies at once), re-render time.conf and publish the status snapshot.
   _allowance_load
   _zones_load
   _process_sudo_request
   _process_bedtime_request
+  _usage_tick
   _zones_load
   _zones_report_problems
-  if declare -F _usage_tick >/dev/null; then _usage_tick; fi
   _reassert_pam
   _write_status
 
@@ -830,7 +863,7 @@ main() {
 
   # Clear lingering root shells on every tick while sudo is denied.
   if (( level >= BSS_LVL_NOSUDO )); then _maybe_terminate_root_shells; fi
-  if declare -F _usage_warn >/dev/null; then _usage_warn "$level"; fi
+  _usage_warn "$level"
 
   if (( level >= BSS_LVL_SHUTDOWN )); then
     _run_shutdown_sequence

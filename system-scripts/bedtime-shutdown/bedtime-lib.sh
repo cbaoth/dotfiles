@@ -185,7 +185,8 @@ _zones_load() {
   ZONE_PROBLEMS=()
   ZONES_LOADED=true
   if [[ -z "${BSS_ZONES+x}" ]] || (( ${#BSS_ZONES[@]} == 0 )); then
-    ZONE_PROBLEMS+=("BSS_ZONES is empty or not set: nothing is enforced")
+    ZONE_PROBLEMS+=("BSS_ZONES is empty or not set: only usage limits are enforced")
+    _usage_zones
     return 0
   fi
   local -r re='^([01][0-9]|2[0-3]):?[0-5][0-9]$'
@@ -227,6 +228,7 @@ _zones_load() {
     (( shift_min >= len )) && lnum=0   # postponed past its end: inactive today
     _zone_add "$(( ( sm + shift_min ) % 1440 ))" "$em" "$lnum" "$tag" static "$sm"
   done
+  _usage_zones
   return 0
 }
 
@@ -360,6 +362,256 @@ _sleep_state_update() {
   _log_warn "Could not write sleep state: $file"
 }
 # }}} = SLEEP STATE (re-sleep + wake limit) ==================================
+
+# {{{ = USAGE LIMITS (session break + daily cap) =============================
+# A usage counter driven by the 1-minute tick. The time between two ticks counts
+# as use unless the machine slept or rebooted in between (suspend marker
+# changed): idle time counts, and a stopped timer cannot fake a break. The
+# counters become dynamic zones (src break / daily / limit) that _zones_load
+# appends, so PAM, root-shell kill, tamper protection and suspend follow them
+# like any configured zone. One state line, times in epoch seconds:
+#   DAY DAY_USED_S SESSION_USED_S LAST_EPOCH MARKER BREAK_START BREAK_UNTIL DAILY_HIT
+declare BSS_USAGE_STATE_DEFAULT="/var/lib/bedtime-shutdown/usage.state"
+declare USAGE_LOADED=false USAGE_DAY="" USAGE_MARKER="" USAGE_EVENT=""
+declare -i USAGE_DAY_USED=0 USAGE_SESSION_USED=0 USAGE_LAST=0
+declare -i USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0
+# Resolved config (minutes, levels as numbers), set by _usage_cfg.
+declare -i USAGE_SESSION_MAX=0 USAGE_SESSION_BREAK=30 USAGE_SESSION_LVL=4
+declare -i USAGE_DAILY_MAX=0 USAGE_DAILY_LVL=4 USAGE_NOSUDO_BEFORE=0
+declare -a USAGE_WARN=() USAGE_PROBLEMS=()
+
+# Minute of the day (local time) of an epoch.
+_epoch_min() { local hm; printf -v hm '%(%H%M)T' "$1"; _hhmm_to_min "$hm"; }
+
+# _usage_uint OUT NAME DEFAULT: config var NAME as a non-negative integer into
+# OUT, or DEFAULT (recorded in USAGE_PROBLEMS) if it is set to anything else.
+_usage_uint() {
+  local -r out=$1 name=$2 def=$3
+  local -r val="${!name:-$def}"
+  if [[ "$val" =~ ^[0-9]{1,6}$ ]]; then printf -v "$out" '%d' "$(( 10#$val ))"; return 0; fi
+  USAGE_PROBLEMS+=("$name ['$val'] must be a non-negative integer; using $def")
+  printf -v "$out" '%d' "$def"
+}
+
+# _usage_level OUT NAME DEFAULT: config var NAME as a level number into OUT.
+_usage_level() {
+  local -r out=$1 name=$2 def=$3
+  local -r val="${!name:-$def}"
+  local n
+  if n=$(_level_num "$val") && (( n > 0 )); then printf -v "$out" '%d' "$n"; return 0; fi
+  USAGE_PROBLEMS+=("$name ['$val'] must be one of: ${BSS_LEVEL_NAMES[*]:1}; using $def")
+  printf -v "$out" '%d' "$(_level_num "$def")"
+}
+
+# Resolve the BSS_SESSION_* / BSS_DAILY_* / BSS_WARN_BEFORE settings. A bad value
+# falls back to its default and is reported, never fatal.
+_usage_cfg() {
+  USAGE_PROBLEMS=()
+  _usage_uint USAGE_SESSION_MAX BSS_SESSION_MAX 0
+  _usage_uint USAGE_SESSION_BREAK BSS_SESSION_BREAK 30
+  _usage_level USAGE_SESSION_LVL BSS_SESSION_LEVEL suspend
+  _usage_uint USAGE_DAILY_MAX BSS_DAILY_MAX 0
+  _usage_level USAGE_DAILY_LVL BSS_DAILY_LEVEL suspend
+  _usage_uint USAGE_NOSUDO_BEFORE BSS_LIMIT_NOSUDO_BEFORE 0
+  if (( USAGE_SESSION_MAX > 0 && ( USAGE_SESSION_BREAK < 1 || USAGE_SESSION_BREAK >= 1440 ) )); then
+    USAGE_PROBLEMS+=("BSS_SESSION_BREAK must be 1..1439 minutes; using 30")
+    USAGE_SESSION_BREAK=30
+  fi
+  USAGE_WARN=()
+  local -a words=()
+  local w
+  read -r -a words <<<"${BSS_WARN_BEFORE-10 3 1}" || true
+  for w in "${words[@]}"; do
+    if [[ "$w" =~ ^[0-9]{1,4}$ ]] && (( 10#$w > 0 )); then
+      USAGE_WARN+=("$(( 10#$w ))")
+    else
+      USAGE_PROBLEMS+=("BSS_WARN_BEFORE: '$w' ignored (must be minutes > 0)")
+    fi
+  done
+  return 0
+}
+
+# Read the state file into the USAGE_* globals (no update). A missing, unreadable
+# or corrupt field starts that counter at 0.
+_usage_load() {
+  local -r file="${BSS_USAGE_STATE_FILE:-$BSS_USAGE_STATE_DEFAULT}"
+  _usage_cfg
+  USAGE_LOADED=true USAGE_EVENT="" USAGE_DAY="" USAGE_MARKER=""
+  USAGE_DAY_USED=0 USAGE_SESSION_USED=0 USAGE_LAST=0
+  USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0
+  local day="" du="" su="" last="" marker="" bs="" bu="" dh=""
+  if [[ -r "$file" ]]; then
+    read -r day du su last marker bs bu dh < "$file" || true
+  fi
+  local -r num='^[0-9]{1,12}$'
+  [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && USAGE_DAY=$day
+  [[ "$du" =~ $num ]] && USAGE_DAY_USED=$(( 10#$du ))
+  [[ "$su" =~ $num ]] && USAGE_SESSION_USED=$(( 10#$su ))
+  [[ "$last" =~ $num ]] && USAGE_LAST=$(( 10#$last ))
+  [[ "$bs" =~ $num ]] && USAGE_BREAK_START=$(( 10#$bs ))
+  [[ "$bu" =~ $num ]] && USAGE_BREAK_UNTIL=$(( 10#$bu ))
+  [[ "$dh" =~ $num ]] && USAGE_DAILY_HIT=$(( 10#$dh ))
+  USAGE_MARKER=$marker
+  return 0
+}
+
+_usage_save() {
+  local -r file="${BSS_USAGE_STATE_FILE:-$BSS_USAGE_STATE_DEFAULT}"
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then _log_debug "[DRY-RUN] would update usage state: $file"; return 0; fi
+  mkdir -p "$(dirname "$file")" 2>/dev/null || true
+  local tmp
+  if tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) \
+      && printf '%s %d %d %d %s %d %d %d\n' "$USAGE_DAY" "$USAGE_DAY_USED" "$USAGE_SESSION_USED" \
+          "$USAGE_LAST" "${USAGE_MARKER:-?}" "$USAGE_BREAK_START" "$USAGE_BREAK_UNTIL" "$USAGE_DAILY_HIT" > "$tmp" \
+      && mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  [[ -n "${tmp:-}" ]] && rm -f "$tmp" 2>/dev/null
+  _log_warn "Could not write usage state: $file"
+}
+
+# One counter step (every tick, also in the failsafe window: only enforcement is
+# lifted there). Sets USAGE_EVENT to break / daily when a limit is reached now.
+_usage_tick() {
+  _usage_load
+  (( USAGE_SESSION_MAX > 0 || USAGE_DAILY_MAX > 0 )) || return 0
+  local -ri now=$(_now_epoch)
+  local marker today
+  marker=$(_suspend_marker); today=$(_allowance_today)
+  local -r marker today
+
+  if [[ "$USAGE_DAY" != "$today" ]]; then
+    USAGE_DAY=$today USAGE_DAY_USED=0 USAGE_DAILY_HIT=0
+  fi
+  if (( USAGE_LAST > 0 )); then
+    local -i gap=$(( now - USAGE_LAST ))
+    (( gap < 0 )) && gap=0
+    if [[ "$USAGE_MARKER" == "$marker" ]]; then
+      # Awake since the last tick: all of it counts (the session is frozen
+      # during a forced break and restarts when the break is over).
+      USAGE_DAY_USED=$(( USAGE_DAY_USED + gap ))
+      (( USAGE_BREAK_UNTIL > 0 )) || USAGE_SESSION_USED=$(( USAGE_SESSION_USED + gap ))
+    elif (( USAGE_BREAK_UNTIL == 0 && gap >= USAGE_SESSION_BREAK * 60 )); then
+      _log_info "Slept/off for $(( gap / 60 )) min: session counter reset."
+      USAGE_SESSION_USED=0
+    fi
+  fi
+  if (( USAGE_BREAK_UNTIL > 0 && now >= USAGE_BREAK_UNTIL )); then
+    _log "Forced break over: session counter reset."
+    USAGE_SESSION_USED=0 USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0
+  fi
+
+  if (( USAGE_SESSION_MAX > 0 && USAGE_BREAK_UNTIL == 0 && USAGE_SESSION_USED >= USAGE_SESSION_MAX * 60 )); then
+    USAGE_BREAK_START=$now
+    USAGE_BREAK_UNTIL=$(( now + USAGE_SESSION_BREAK * 60 ))
+    USAGE_EVENT="break"
+    _log "Session limit reached ($(( USAGE_SESSION_USED / 60 )) min of use): forced break until $(_format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_BREAK_UNTIL")")")."
+  fi
+  if (( USAGE_DAILY_MAX > 0 && USAGE_DAILY_HIT == 0 && USAGE_DAY_USED >= USAGE_DAILY_MAX * 60 )); then
+    USAGE_DAILY_HIT=$now
+    # shellcheck disable=SC2034  # read by bedtime-shutdown.sh
+    USAGE_EVENT="daily"
+    _log "Daily limit reached ($(( USAGE_DAY_USED / 60 )) min of use): blocked until $(_format_time "${BSS_DAY_RESET:-05:00}")."
+  fi
+  USAGE_LAST=$now USAGE_MARKER=$marker
+  _usage_save
+}
+
+# Append the dynamic zones (called at the end of _zones_load):
+#   break  - the forced break, at BSS_SESSION_LEVEL
+#   daily  - from the daily cap until BSS_DAY_RESET, at BSS_DAILY_LEVEL
+#   limit  - nosudo for the last BSS_LIMIT_NOSUDO_BEFORE minutes before either
+_usage_zones() {
+  [[ "$USAGE_LOADED" == true ]] || _usage_load
+  ZONE_PROBLEMS+=("${USAGE_PROBLEMS[@]}")
+  local -ri now=$(_now_epoch) reset=$(_hhmm_to_min "${BSS_DAY_RESET:-05:00}")
+  local -ri nosudo_s=$(( USAGE_NOSUDO_BEFORE * 60 ))
+  local -i left hit s
+  if (( USAGE_SESSION_MAX > 0 )); then
+    if (( USAGE_BREAK_UNTIL > now )); then
+      _zone_add "$(_epoch_min "$USAGE_BREAK_START")" "$(_epoch_min "$USAGE_BREAK_UNTIL")" "$USAGE_SESSION_LVL" "" break
+    elif (( nosudo_s > 0 )); then
+      left=$(( USAGE_SESSION_MAX * 60 - USAGE_SESSION_USED ))
+      if (( left > 0 && left <= nosudo_s )); then
+        # Projected limit time, rounded to the minute so the zone (and the PAM
+        # line) stays put from tick to tick; sudo stays off through the break.
+        hit=$(( ( now + left + 30 ) / 60 * 60 ))
+        _zone_add "$(_epoch_min $(( hit - nosudo_s )))" "$(_epoch_min $(( hit + USAGE_SESSION_BREAK * 60 )))" \
+          "$BSS_LVL_NOSUDO" "" limit
+      fi
+    fi
+  fi
+  if (( USAGE_DAILY_MAX > 0 )) && [[ "$USAGE_DAY" == "$(_allowance_today)" ]]; then
+    left=$(( USAGE_DAILY_MAX * 60 - USAGE_DAY_USED ))
+    if (( left <= 0 )); then
+      if (( USAGE_DAILY_HIT > 0 )); then s=$(_epoch_min "$USAGE_DAILY_HIT"); else s=$(_epoch_min "$now"); fi
+      (( s != reset )) && _zone_add "$s" "$reset" "$USAGE_DAILY_LVL" "" daily
+    elif (( nosudo_s > 0 && left <= nosudo_s )); then
+      hit=$(( ( now + left + 30 ) / 60 * 60 ))
+      s=$(_epoch_min $(( hit - nosudo_s )))
+      (( s != reset )) && _zone_add "$s" "$reset" "$BSS_LVL_NOSUDO" "" limit
+    fi
+  fi
+  return 0
+}
+
+# Echo "MINUTES LEVEL REASON..." for the soonest rise to suspend or higher within
+# the largest BSS_WARN_BEFORE value (configured zones, session end, daily cap),
+# or nothing. Minutes inside the failsafe window are skipped (not enforced).
+_usage_next_rise() {
+  [[ "$USAGE_LOADED" == true ]] || _usage_load
+  _zones_ensure
+  local -i horizon=0 w k m best=0 lvl=0 left
+  for w in "${USAGE_WARN[@]}"; do (( w > horizon )) && horizon=w; done
+  (( horizon > 0 )) || return 0
+  local -ri now_m=$(_now_min) now=$(_now_epoch)
+  local reason=""
+  for (( k = 1; k <= horizon; k++ )); do
+    m=$(( ( now_m + k ) % 1440 ))
+    _in_window "$(_min_to_hhmm "$m")" "$BSS_FAILSAFE_START" "$BSS_FAILSAFE_END" && continue
+    _zone_level_at "$m"
+    if (( ZONE_LVL >= BSS_LVL_SUSPEND )); then
+      best=$k lvl=$ZONE_LVL
+      reason="zone $(_format_time "$(_min_to_hhmm "${ZONE_START[ZONE_IDX]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[ZONE_IDX]}")")"
+      [[ "${ZONE_SRC[ZONE_IDX]}" != static ]] && reason="${ZONE_SRC[ZONE_IDX]} limit"
+      break
+    fi
+  done
+  if (( USAGE_SESSION_MAX > 0 && USAGE_BREAK_UNTIL <= now && USAGE_SESSION_LVL >= BSS_LVL_SUSPEND )); then
+    left=$(( ( USAGE_SESSION_MAX * 60 - USAGE_SESSION_USED + 59 ) / 60 ))
+    if (( left > 0 && left <= horizon && ( best == 0 || left < best ) )); then
+      best=$left lvl=$USAGE_SESSION_LVL reason="session limit, then a ${USAGE_SESSION_BREAK} min break"
+    fi
+  fi
+  if (( USAGE_DAILY_MAX > 0 && USAGE_DAILY_LVL >= BSS_LVL_SUSPEND )) && [[ "$USAGE_DAY" == "$(_allowance_today)" ]]; then
+    left=$(( ( USAGE_DAILY_MAX * 60 - USAGE_DAY_USED + 59 ) / 60 ))
+    if (( left > 0 && left <= horizon && ( best == 0 || left < best ) )); then
+      best=$left lvl=$USAGE_DAILY_LVL reason="daily limit, until $(_format_time "${BSS_DAY_RESET:-05:00}")"
+    fi
+  fi
+  (( best > 0 )) && printf '%d %s %s\n' "$best" "$(_level_name "$lvl")" "$reason"
+  return 0
+}
+
+# Status keys for bedtime-status (minutes).
+_usage_status_lines() {
+  [[ "$USAGE_LOADED" == true ]] || _usage_load
+  local -i day_used=0
+  [[ "$USAGE_DAY" == "$(_allowance_today)" ]] && day_used=$(( USAGE_DAY_USED / 60 ))
+  echo "SESSION_MAX=${USAGE_SESSION_MAX}"
+  echo "SESSION_BREAK=${USAGE_SESSION_BREAK}"
+  echo "SESSION_LEVEL=$(_level_name "$USAGE_SESSION_LVL")"
+  echo "SESSION_USED=$(( USAGE_SESSION_USED / 60 ))"
+  if (( USAGE_BREAK_UNTIL > $(_now_epoch) )); then
+    echo "BREAK_UNTIL=$(_format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_BREAK_UNTIL")")")"
+  else
+    echo "BREAK_UNTIL="
+  fi
+  echo "DAILY_MAX=${USAGE_DAILY_MAX}"
+  echo "DAILY_LEVEL=$(_level_name "$USAGE_DAILY_LVL")"
+  echo "DAILY_USED=${day_used}"
+}
+# }}} = USAGE LIMITS (session break + daily cap) =============================
 
 # {{{ = ALLOWANCE (ledger + accounting) ======================================
 # Count-based allowances (bedtime + sudo): one grant/day, N grants/week. The
@@ -506,7 +758,7 @@ _write_status() {
     echo "BEDTIME_WEEKLY_MAX=${BSS_EXTEND_WEEKLY_MAX:-3}"
     echo "BEDTIME_WEEK_COUNT=${BEDTIME_WEEK_COUNT:-0}"
     echo "BEDTIME_ACTIVE_TODAY=$([[ -n "${BEDTIME_LAST_DAY:-}" && "${BEDTIME_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]] && echo true || echo false)"
-    declare -F _usage_status_lines >/dev/null && _usage_status_lines
+    _usage_status_lines
   } > "$tmp"
   install -m 0644 "$tmp" "$f" 2>/dev/null || mv "$tmp" "$f"
   rm -f "$tmp" 2>/dev/null || true
