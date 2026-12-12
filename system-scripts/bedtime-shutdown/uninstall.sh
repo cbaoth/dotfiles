@@ -83,9 +83,9 @@ the PAM managed block from ${TIME_CONF}, the root cron entry, lock and log.
 
 /etc/pam.d/common-account is never edited (pam_time.so is only reported).
 
-Tamper protection (BSS_TAMPER_* in ${DEFAULT_CONFIG}; skipped on listed
-server hosts and when not configured):
-  - refused inside the protected window (also in rescue/emergency mode)
+Tamper protection (BSS_TAMPER_* in ${DEFAULT_CONFIG}; skipped on listed server
+hosts and when no zone is configured):
+  - refused while any BSS_ZONES zone is active (also in rescue/emergency mode)
   - cooling-off: the first run only files a request; uninstall works on a
     later run, once BSS_TAMPER_UNINSTALL_DELAY_H have passed and before
     BSS_TAMPER_REQUEST_EXPIRY_H
@@ -240,7 +240,7 @@ check_request() {
   fi
   _warn_banner "Uninstall REQUESTED - nothing removed yet." \
     "Cooling-off: run this again between $(date -d "@$(( now + delay ))" '+%a %H:%M') and $(date -d "@$(( now + expiry ))" '+%a %H:%M')," \
-    "outside the protected window $(_format_time "${BSS_TAMPER_START}")-$(_format_time "${BSS_TAMPER_END}")." \
+    "while no zone is active (failsafe $(_format_time "${BSS_FAILSAFE_START}")-$(_format_time "${BSS_FAILSAFE_END}") always qualifies)." \
     "If you still want this tomorrow, it is a decision, not an impulse." \
     "Changed your mind? $(basename "$0") --cancel"
   exit 2

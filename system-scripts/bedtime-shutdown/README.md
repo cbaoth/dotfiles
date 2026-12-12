@@ -1,8 +1,8 @@
-If you find yourself doom-scrolling or debugging at 02:00 (2 AM), this script is your new best friend (or worst enemy). It forces a system shutdown at a set time every night to make sure you actually get some sleep.
+If you find yourself doom-scrolling or debugging at 02:00 (2 AM), this script is your new best friend (or worst enemy). It forces a system shutdown at a set time every night to make sure you actually get some sleep, and can add softer zones during the day (sleep, no sudo, no login).
 
 # How it works
 
-1.  **The Warning:** At 21:30 (or whenever you schedule it), the script triggers and sends a "critical" notification to your desktop.
+1.  **The Warning:** When a `shutdown` zone starts (see *Zones* below), the script triggers and sends a "critical" notification to your desktop.
 
 2.  **The Countdown:** It gives you a 180-second grace period (customizable via `BSS_GRACE_PERIOD_USER`, default: 3 min) to save your work and close your tabs.
 
@@ -32,54 +32,64 @@ If you find yourself doom-scrolling or debugging at 02:00 (2 AM), this script is
 
       5.  Final buffer flush with another sync before the forced shutdown.
 
-# 💤 Sleep Phase (optional)
+# 🗓️ Zones
 
-By default the script only ever **powers off**. You can optionally add a
-**softer, earlier phase** that first puts the machine to *sleep* (suspend,
-hibernate, …) and only escalates to the hard shutdown later in the night. It is
-**opt-in and off unless configured** — with the `BSS_SLEEP_*` settings unset the
-behaviour is exactly as described above.
+Every enforced time window is one line in `BSS_ZONES`: `START END LEVEL
+[tag=NAME]`. Times are `HH:MM` or `HHMM`; a window may wrap past midnight.
 
-**The staged model:**
+```bash
+BSS_ZONES=(
+  "12:00 14:00 suspend"                # lunch break
+  "16:30 18:30 suspend"                # off the PC between work and evening
+  "17:00 09:00 locked"                 # no redeploy/unlock in the evening + morning
+  "19:00 07:00 nosudo   tag=sudo"      # bedtime-sudo-extra: +BSS_PAM_SUDO_DELTA
+  "21:00 07:00 nologin"
+  "22:00 07:00 suspend  tag=night"     # bedtime-extra: +BSS_EXTEND_DELTA
+  "22:15 07:00 shutdown tag=night"
+)
+BSS_DAY_RESET="05:00"   # day boundary for the allowance ledger (and daily usage)
+```
 
-1.  **Sleep window (soft):** during the earlier part of the night the machine is
-    put to sleep. If you wake it — on purpose, or by a stray USB-mouse
-    twitch — the next timer tick simply re-sleeps it. No in-script loop is
-    needed; the timer *is* the loop. The first time in a window you get
-    `BSS_SLEEP_GRACE`; after a wake only `BSS_SLEEP_REGRACE` (30 s). With
-    `BSS_WAKE_LIMIT` set, that many wakes or reboots within
-    `BSS_WAKE_LIMIT_MINUTES` power the machine off.
+**Levels are cumulative**; where zones overlap, the strictest one wins:
 
-2.  **Shutdown window (hard):** later, the unchanged shutdown ladder above takes
-    over (graceful → optional mount cleanup → forced poweroff). This is the
-    guaranteed backstop.
+| Level | Adds |
+| ----- | ---- |
+| `locked` | Tamper protection: no `bedtime-unlock`, `install.sh` redeploy or `uninstall.sh` (see [Tamper protection](#-tamper-protection)). |
+| `nosudo` | `sudo` denied via pam_time; interactive root shells are killed (if `BSS_KILL_ROOT_SHELLS` is on). |
+| `nologin` | Every new login denied (TTY, ssh). Unlocking the screen is unaffected: `/etc/pam.d/swaylock` has no account stack. |
+| `suspend` | The machine is put to sleep (`BSS_SLEEP_MODE`), and re-slept after every wake. |
+| `shutdown` | The machine is powered off (the ladder in *How it works*). |
 
-**Key properties:**
+- **Bad lines are skipped, never fatal.** A line with an unknown level, a bad
+  time or `START == END` is logged and ignored; `install.sh` shows the problems
+  before it deploys the config. The remaining zones still apply, and the
+  [failsafe window](#failsafe-window-0900-1000) always does.
+- **Tags** name zones that an allowance grant shifts: `bedtime-extra` moves the
+  start of every `tag=night` zone, `bedtime-sudo-extra` every `tag=sudo` zone
+  (see [Allowance](#-allowance-bounded-extra-time)). A shift that reaches the
+  zone's end disables that zone for the day.
+- **`bedtime-status`** (user command, no sudo) shows the active level, the next
+  suspend/shutdown and today's zones with grants applied; `-a` also lists the
+  zones already over.
 
-- **Bedtime-first precedence.** At runtime the shutdown window is checked
-  *first* and always wins where it is active, so a mis-set sleep window can never
-  shadow (and thereby defeat) the hard shutdown.
+## Suspend zones
 
-- **No overlap, validated at startup.** The sleep window must sit strictly
-  before the shutdown window: `sleep_start < sleep_end <= shutdown_start <
-  shutdown_end`, the sleep grace must fit inside the sleep window, and the sleep
-  window must be at least 15 minutes wide. An invalid setup **fails hard** — so
-  you catch it during `--dry-run`, not at 3 AM.
+The first time in a suspend zone you get `BSS_SLEEP_GRACE`; after a wake or
+reboot inside the same zone only `BSS_SLEEP_REGRACE` (30 s, long enough for
+WiFi/Bluetooth to come back). No in-script loop is needed: the timer runs every
+minute and simply re-sleeps the machine. With `BSS_WAKE_LIMIT` set, that many
+wakes or reboots within `BSS_WAKE_LIMIT_MINUTES` of the same zone power the
+machine off without grace.
 
-- **Sleep has no force fallback.** There is no meaningful "force suspend"; a
-  failed sleep just retries on the next tick and, once the shutdown window opens,
-  self-escalates to a real shutdown *by time*. The force/cleanup ladder stays
-  shutdown-only.
-
-- **Separate, asymmetric grace periods.** `BSS_SLEEP_GRACE` (sleep) is meant to
-  be generous; keep `BSS_GRACE_PERIOD_USER` (shutdown) short — by the time the
-  hard window opens, repeated wakes are "hacking for extra time", so the short
-  grace is the point.
+- **No force fallback.** There is no meaningful "force suspend"; a failed sleep
+  retries on the next tick. The force/cleanup ladder is shutdown-only.
+- **Asymmetric grace.** Keep `BSS_GRACE_PERIOD_USER` (shutdown) short: by the
+  time a shutdown zone opens, repeated wakes are "hacking for extra time".
 
 **Sleep modes** (`BSS_SLEEP_MODE`): `suspend`, `hibernate`, `hybrid-sleep`,
 `suspend-then-hibernate`. The script runs `systemctl <mode> -i` (the `-i` /
 `--check-inhibitors=no` flag ignores inhibitors like Caffeine; requires a
-systemd version that supports it — symmetric with the shutdown path's
+systemd version that supports it, symmetric with the shutdown path's
 `--ignore-inhibitors`).
 
 > [!NOTE]
@@ -87,19 +97,6 @@ systemd version that supports it — symmetric with the shutdown path's
 > swap/resume (and, on Nvidia, VRAM-preservation) that **you** must set up first
 > — that is out of scope here. The mode keyword is accepted; the prerequisites
 > are your responsibility.
-
-**Example** — sleep 21:30 → 01:00, then hard shutdown 01:00 → 05:00:
-
-```ini
-BSS_SLEEP_START="21:30"
-BSS_SLEEP_END="01:00"
-BSS_SLEEP_MODE="suspend"
-BSS_SLEEP_GRACE=900          # 15 min, generous
-
-BSS_SHUTDOWN_START="01:00"   # hard shutdown takes over here
-BSS_SHUTDOWN_END="05:00"
-BSS_GRACE_PERIOD_USER=60     # short: "your time is up"
-```
 
 # 🛠️ Installation & Setup
 
@@ -155,18 +152,18 @@ Key settings to customize:
 
 - **`BSS_USER_NAME`**: Set to your actual username (default: first non-root user)
 
-- **`BSS_SHUTDOWN_START`**: When the hard-shutdown window opens (shipped: `22:15`)
+- **`BSS_ZONES`**: All enforced windows, one line each (see *Zones* above)
 
-- **`BSS_SHUTDOWN_END`**: When the safe zone begins (shipped: `07:00`)
+- **`BSS_DAY_RESET`**: Day boundary for allowance grants (shipped: `05:00`)
 
-- **`BSS_GRACE_PERIOD_USER`**: Time to save work before shutdown (shipped: `60` s — kept short because a sleep phase precedes it)
+- **`BSS_GRACE_PERIOD_USER`**: Time to save work before shutdown (shipped: `60` s — kept short because a suspend zone precedes it)
 
 - **`BSS_GRACE_PERIOD_SYSTEM`**: Time to gracefully shutdown before forced power-off (shipped: `180` s / 3 min)
 
-- **`BSS_SLEEP_START` / `BSS_SLEEP_END` / `BSS_SLEEP_MODE` / `BSS_SLEEP_GRACE`**: Sleep phase (shipped: suspend `22:00`→`22:15`). Opt-in — unset START/END/MODE to disable. See [Sleep Phase (optional)](#-sleep-phase-optional).
+- **`BSS_SLEEP_MODE` / `BSS_SLEEP_GRACE`**: How and after which grace suspend zones sleep (shipped: `suspend`, 180 s)
 
 > [!IMPORTANT]
-> Make sure that the time window between `BSS_SHUTDOWN_START` and `BSS_SHUTDOWN_END` is your preferred "Bedtime Zone", otherwise the script may lock you out of your system during unexpected times. Both HHMM (e.g., `2130`) and HH:MM (e.g., `21:30`) time formats are supported.
+> Check every zone at level `nologin` or higher before deploying: it locks you out of new logins at that time. Run `bedtime-status -a` after a deploy to see the effective zones.
 
 ## Systemd Units
 
@@ -182,7 +179,7 @@ enables + restarts the timer. Edit the unit files **in the repo**, never in
 `/etc`, then redeploy.
 
 The timer fires every minute around the clock. The script checks the
-configured windows itself and exits in the safe zone, so changing a window never
+configured zones itself and exits outside them, so changing a window never
 requires touching the timer.
 
 Verify after deploying:
@@ -247,11 +244,11 @@ editor /tmp/test-bedtime.conf
 A dry run never writes the sleep state, so consecutive dry runs cannot reach
 the re-sleep grace or the wake limit. To test those as a normal user, point
 `BSS_SLEEP_STATE_FILE` in the test config at a scratch file, write a state line
-by hand (`<window-date>T<sleep-start HHMM> <marker> [wake-epoch ...]`), and fake
+by hand (`<zone-start-date>T<zone-start HHMM>-static <marker> [wake-epoch ...]`), and fake
 time and marker with the non-root test overrides:
 
 ``` shell
-echo "$(date +%F)T2200 old:1 $(( $(date +%s) - 60 ))" > /tmp/sleep.state
+echo "$(date +%F)T2200-static old:1 $(( $(date +%s) - 60 ))" > /tmp/sleep.state
 BSS_TEST_NOW=2205 BSS_TEST_MARKER=new:2 \
   /opt/bin/bedtime-shutdown.sh --config /tmp/test-bedtime.conf --dry-run -vv
 ```
@@ -283,19 +280,19 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 
 - `BSS_GRACE_PERIOD_SYSTEM`: Grace period in seconds between graceful and forced poweroff (default: 180, set to 0 to disable forced fallback)
 
-- `BSS_SLEEP_START` / `BSS_SLEEP_END`: Optional sleep window (HHMM or HH:MM). Must sit strictly before the shutdown window. Unset = sleep phase disabled.
+- `BSS_ZONES`: Enforced windows, one `"START END LEVEL [tag=NAME]"` line each. Levels: `locked`, `nosudo`, `nologin`, `suspend`, `shutdown` (cumulative, strictest wins). See *Zones* at the top.
 
-- `BSS_SLEEP_MODE`: Sleep mode — `suspend` | `hibernate` | `hybrid-sleep` | `suspend-then-hibernate`. Required to enable the sleep phase.
+- `BSS_DAY_RESET`: Day boundary (HH:MM) for allowance grants (default: `05:00`).
 
-- `BSS_SLEEP_GRACE`: Grace period in seconds before sleeping (default: 900 / 15 min). See [Sleep Phase (optional)](#-sleep-phase-optional).
+- `BSS_SLEEP_MODE`: Sleep mode of suspend zones — `suspend` | `hibernate` | `hybrid-sleep` | `suspend-then-hibernate` (default and fallback for an unknown value: `suspend`).
 
-- `BSS_SLEEP_REGRACE`: Grace period in seconds before sleeping **again** in the same window, after a wake or reboot (default: 30). Short on purpose, but long enough for WiFi/Bluetooth to come back up.
+- `BSS_SLEEP_GRACE`: Grace period in seconds before sleeping (default: 180).
 
-- `BSS_WAKE_LIMIT` / `BSS_WAKE_LIMIT_MINUTES`: That many wakes (any source, reboots included) within that many minutes of the same sleep window power the machine off without grace (defaults: `0` = off / 15). Wakes are detected via the kernel's suspend counter (`/sys/power/suspend_stats/success`) plus the boot id, so a failed suspend does not count. Verified with `suspend` only; plain `hibernate` may not update that counter, so wakes might not be counted there.
+- `BSS_SLEEP_REGRACE`: Grace period in seconds before sleeping **again** in the same zone, after a wake or reboot (default: 30). Short on purpose, but long enough for WiFi/Bluetooth to come back up.
 
-- `BSS_SHUTDOWN_START`: Time when "Bedtime Zone" begins, in HHMM or HH:MM format (default: 2130 or 21:30)
+- `BSS_WAKE_LIMIT` / `BSS_WAKE_LIMIT_MINUTES`: That many wakes (any source, reboots included) within that many minutes of the same suspend zone power the machine off without grace (defaults: `0` = off / 15). Wakes are detected via the kernel's suspend counter (`/sys/power/suspend_stats/success`) plus the boot id, so a failed suspend does not count. Verified with `suspend` only; plain `hibernate` may not update that counter, so wakes might not be counted there.
 
-- `BSS_SHUTDOWN_END`: Time when "Safe Zone" begins, in HHMM or HH:MM format (default: 0500 or 05:00)
+- `BSS_PAM_BLOCK`: Optional extra `time.conf` lines, written verbatim after the zone rules (default: empty).
 
 - `BSS_LOGFILE`: Optional log file path for persistent logging (can be overridden via `--logfile` CLI option)
 
@@ -340,13 +337,11 @@ sudo systemctl restart bedtime.service
 sudo systemctl status bedtime.service
 ```
 
-## Change the "Bedtime Zone"
+## Change the Zones
 
-- Edit `BSS_SHUTDOWN_START` and `BSS_SHUTDOWN_END` in `/etc/bedtime-shutdown.conf`. Both HHMM (e.g., `2130`) and HH:MM (e.g., `21:30`) formats are supported.
+- Edit `BSS_ZONES` in the repo's `bedtime-shutdown.conf` and deploy it with `sudo ./install.sh config` (outside a `locked` zone). The timer runs every minute and needs no change.
 
-- Edit `OnCalendar` in `/etc/systemd/system/bedtime.timer` and reload/restart the timer as shown above.
-
-- *Optional: If PAM time restriction is used, ensure the settings in `/etc/security/time.conf` are appropriate for your new "Bedtime Zone".*
+- With `BSS_REARM_ENFORCE_PAM=true` the PAM rules follow the zones automatically (next tick).
 
 ## Change the Grace Periods
 
@@ -415,38 +410,17 @@ sudo chattr +i /opt/bin/bedtime-shutdown.sh
 
 ## 🔒 Advanced Lock-in (PAM)
 
-If you’re worried you’ll e.g. just reboot the system after shutdown, or quickly tamper with the service/timer/script when the warning pops up, the following PAM (Pluggable Authentication Modules) configuration can help to lock you out of the system during the "Bedtime Zone" and prevent the use of `sudo` or other authentication-requiring actions in or even before that period.
+Zones at level `nosudo` and higher are enforced through pam_time
+(`/etc/security/time.conf`). Re-arm and the tick write those rules for you (see
+[PAM re-assert](#-pam-re-assert-managed-block)); the one manual step is enabling
+the PAM module.
 
-### 1. Set the time restriction
-
-Add a rule near the end of `/etc/security/time.conf` to block user (in this case `youruser`) between 21:00 and 05:00 (9:00 PM to 5:00 AM).
-
-``` shell
-sudo tee -a /etc/security/time.conf <<EOF
-
-# -- BEDTIME --
-# <service>: <tty>: <user>: <time>
-
-# Prevent user `youruser` from authenticating between 21:00 (9:00 PM) and 05:00 (5:00 AM).
-# 30 min before bedtime shutdown (default: 21:30), just in case.
-   *; *; youruser; !Al2100-0500
-
-# Prevent user `youruser` from using sudo between 17:00 (5:00 PM) and 05:00 (5:00 AM).
-# 4 hours before bedtime shutdown (default: 21:30), to prevent tampering with the script/service/timer.
-sudo; *; youruser; !Al1700-0500
-EOF
-```
-
-In this example we try to prevent your user from authenticating starting 30 min before our 21:30 (9:30 PM) bedtime timer is triggered (see above).
-
-### 2. Enable the PAM module
-
-Edit `/etc/pam.d/common-account` and add the following line near the beginning to enforce these rules:
+Edit `/etc/pam.d/common-account` and add the following line near the beginning:
 
     account    required    pam_time.so
 
 > [!WARNING]
-> Be careful with this! If you are not already logged in, you won’t be able to get back in until 6 AM (or whatever time you set). In doubt keep a root terminal `sudo -i` open before testing this, so you can revert the changes if needed.
+> Be careful with this! A `nologin` zone keeps you from logging in until it ends. In doubt keep a root terminal `sudo -i` open before the first live test, so you can revert the changes if needed.
 
 > [!NOTE]
 > Depending on your distribution, the relevant PAM file may differ. There are usually also individual service configuration and `@include` files (e.g. `/etc/pam.d/sudo`, `/etc/pam.d/login`, etc.) in case you want to apply the time restriction only to specific services instead of globally via `common-account`. By running `grep -r common-account /etc/pam.d/` you can find out which files include the global configuration we edited above.
@@ -508,31 +482,33 @@ finds them. The same applies to `/opt/bin/bedtime-rearm.sh`.
 
 ## 🔐 PAM re-assert (managed block)
 
-When `BSS_REARM_ENFORCE_PAM=true`, re-arm writes the `BSS_PAM_BLOCK` rules
-**verbatim** into a **managed marker block** at the tail of
-`/etc/security/time.conf`:
+When `BSS_REARM_ENFORCE_PAM=true`, re-arm and every tick render the zones into
+a **managed marker block** at the tail of `/etc/security/time.conf`, one line
+per zone at level `nosudo` or higher:
 
 ```
 # >>> bedtime-rearm managed >>> DO NOT EDIT BELOW THIS LINE
 ...
-*;    *; <user>; !Al2100-0500
-sudo; *; <user>; !Al1900-0500
+*;    *; <user>; !Al1200-1400     # suspend zone 12:00-14:00 (implies nologin)
+sudo; *; <user>; !Al1900-0700     # nosudo zone 19:00-07:00
+*;    *; <user>; !Al2100-0700     # nologin zone 21:00-07:00
 # <<< bedtime-rearm managed <<<
 ```
 
-Everything from the begin-marker to EOF is overwritten on each run, so manual
-edits below it are reverted. Because **pam_time enforces *all* matching rules
-(logical AND)**, an appended deny can never be overridden by an earlier "allow"
-line.
+`nosudo` zones become a `sudo` rule, `nologin` and higher a `*` rule. Grant
+shifts are applied, so a `bedtime-sudo-extra` grant moves the sudo rule within a
+minute. Everything from the begin-marker to EOF is overwritten on each run, so
+manual edits below it are reverted. Because **pam_time enforces *all* matching
+rules (logical AND)**, an appended deny can never be overridden by an earlier
+"allow" line.
 
-`BSS_PAM_BLOCK` is an **array of complete `time.conf` rule lines** — full control
-(restrict by tty/service, use logic lists `& |`, add as many rules as you like),
-one element per line. `${BSS_USER_NAME}` expands, so the username is not
-hardcoded. Format is pam_time's own: `<services>; <ttys>; <users>; <times>`, and
-the time range is **two 24-hour `HHMM` values with no colon** (`2100-0500`, *not*
-`21:00-05:00`). Re-arm writes lines as-is but **warns and skips** a line that is
-clearly malformed (wrong field count, or an `HH:MM` colon in the time) rather than
-write a rule that could misparse and lock you out.
+`BSS_PAM_BLOCK` adds optional **complete `time.conf` rule lines**, written
+verbatim after the zone rules (restrict by tty/service, logic lists `& |`).
+`${BSS_USER_NAME}` expands, so the username is not hardcoded. Format is
+pam_time's own: `<services>; <ttys>; <users>; <times>`, and the time range is
+**two 24-hour `HHMM` values with no colon** (`2100-0500`, *not* `21:00-05:00`).
+A clearly malformed line (wrong field count, or an `HH:MM` colon in the time) is
+**warned and skipped** rather than written.
 
 Re-arm **verifies** `account required pam_time.so` is active in
 `/etc/pam.d/common-account` and refuses to write the block otherwise (it will not
@@ -541,27 +517,18 @@ by hand once, see *Advanced Lock-in (PAM)* above).
 
 > [!WARNING]
 > A bad `time.conf` rule can lock you out. Test with `--dry-run` first, and keep a
-> `sudo -i` shell open on the first live run. **Recovery:** boot into a grub
-> root/rescue shell and delete the managed block (or the offending line) from
-> `/etc/security/time.conf`; `chattr -i` it first if immutable.
+> `sudo -i` shell open on the first live run. **Recovery:** the
+> [failsafe window](#failsafe-window-0900-1000) empties the managed block every
+> day at 09:00; fix the config then.
 
 ## 💀 Root-shell terminator (opt-in)
 
 The weakest link is a **pre-opened root shell** (`sudo -s`, or a root shell in
 tmux/TTY) left running before the auth cutoff: at bedtime it can `systemctl stop
 bedtime.service` / disable the timer with near-zero effort. When
-`BSS_KILL_ROOT_SHELLS` is enabled, **every 1-min tick** within
-`[BSS_KILL_ROOT_SHELLS_START, BSS_SHUTDOWN_END)` terminates them, independent of
-the sleep/shutdown phases:
-
-- `BSS_KILL_ROOT_SHELLS_START="sudo"` (recommended) follows the **active** sudo
-  rule: the start of `BSS_PAM_SUDO_DEFAULT`, or of `BSS_PAM_SUDO_EXTENDED` while a
-  `bedtime-sudo-extra` grant is active, so root shells live exactly as long as
-  sudo does. **Caveat:** only a `!AlHHMM-HHMM` times field is parsed; any other
-  form (or `BSS_PAM_SUDO_ENABLE=false`) logs a `WARN` every tick and falls back
-  to `BSS_SHUTDOWN_START`.
-- A fixed `HHMM` / `HH:MM` ignores sudo grants; unset falls back to
-  `BSS_SHUTDOWN_START`.
+`BSS_KILL_ROOT_SHELLS` is enabled, **every 1-min tick** at level `nosudo` or
+higher terminates them. The level includes grant shifts, so root shells live
+exactly as long as sudo does.
 
 Selection and kill:
 
@@ -578,7 +545,7 @@ shell or install-media bypass — those are accepted as out of scope.
 
 **Test the selection safely** before enabling for real: set
 `BSS_KILL_ROOT_SHELLS=list`, open a `sudo -s` in another pane, and run the script
-in the shutdown window with `--dry-run -vv` — confirm it lists that shell and
+inside a `nosudo` zone with `--dry-run -vv` — confirm it lists that shell and
 **not** the bedtime process tree, PID 1, or your normal (non-root) shells.
 
 ## Rollout order (recommended)
@@ -605,16 +572,19 @@ off ~60 s after every boot inside the window. Two layers prevent that:
 ## 🧱 Tamper protection
 
 Friction against the impulsive way out (uninstall / unlock / redeploy while
-sudo still works, or from a rescue shell). Configured by the `BSS_TAMPER_*`
-settings; unset = off, and an invalid setting counts as off (it never locks you
+sudo still works, or from a rescue shell). Active while **any zone** is active
+(level `locked` or higher), never in the failsafe window. Configured by the
+`BSS_TAMPER_*` settings; an invalid setting counts as off (it never locks you
 out). Skipped on the server hosts above.
 
-| Action | Inside the window | Outside the window |
-| ------ | ----------------- | ------------------ |
+| Action | While a zone is active | Otherwise |
+| ------ | ---------------------- | --------- |
 | `uninstall.sh` | refused (rescue/emergency mode too) | cooling-off, then typing challenge |
 | `bedtime-unlock` | refused | typing challenge |
 | `install.sh` redeploy | refused | allowed |
 | lock / re-arm | never gated — they only strengthen | |
+
+A refusal names the time the blocking zones end.
 
 - **Cooling-off:** the first `uninstall.sh` run only files a request
   (`/var/lib/bedtime-shutdown/uninstall-request`). A later run between
@@ -625,9 +595,9 @@ out). Skipped on the server hosts above.
   Enter only works once everything is correct, Ctrl-C aborts. Pasting is ignored
   (bracketed paste, or a burst of queued keys). Optionally,
   `BSS_TAMPER_CHALLENGE_MAX_ERRORS_PCT` swaps in a new text after too many typos.
-- **Validation:** the window must leave at least 60 min/day unprotected, and the
-  expiry must be ≥ delay + 24 h, so an uninstall slot always exists. `install.sh`
-  asks for a typed confirmation before deploying a config that breaks this.
+- **Validation:** the expiry must be ≥ delay + 24 h, so an uninstall slot
+  always exists (the failsafe window always qualifies). `install.sh` asks for a
+  typed confirmation before deploying a config that breaks this.
 
 None of this stops a determined root user — it buys the impulse time to pass.
 
@@ -646,69 +616,65 @@ reported. Tamper protection applies (see above).
 
 A sanctioned, bounded way to buy a little extra time so the finish-this-one-thing
 urge doesn't force an all-or-nothing disable. Two **independent**, count-based
-allowances — **one grant per day, N grants per week** — not minute budgets. The
-shared week is defined by `BSS_ALLOWANCE_RESET_DOW` + `BSS_ALLOWANCE_RESET_TIME`
-(a morning reset, so a late-night grant counts for that evening).
+allowances — **one grant per day, N grants per week** — not minute budgets. A
+grant shifts the **start** of every zone with the configured tag by a fixed
+delta, for the rest of the day. The day starts at `BSS_DAY_RESET` (05:00, so a
+late-night grant counts for that evening); the week at `BSS_ALLOWANCE_RESET_DOW`
+plus `BSS_DAY_RESET`.
 
 How a grant flows: you run a user command (**no sudo** — you ask when sudo may
-already be blocked), it previews the effect + remaining budget and, on
+already be blocked), it previews the shifted zones + remaining budget and, on
 confirmation, drops a request marker in `~/.local/state/bedtime/`. The root
 bedtime tick (every minute) validates it against the **root-owned ledger**
 (`/var/lib/bedtime-shutdown/allowance.ledger`, so the limits can't be faked),
 applies it, and publishes a status snapshot (`/run/bedtime-shutdown/status`) the
-command reads. So a grant takes effect **within ~1 min**, not instantly.
+command reads. So a grant takes effect **within ~1 min**, not instantly. Both
+commands deploy with `dotfiles-link` (they need no root); the rest deploys with
+`install.sh`.
 
 ## Sudo extension — `bedtime-sudo-extra`
 
-Pushes the sudo cutoff later for the rest of **today** by swapping the managed
-sudo rule from `BSS_PAM_SUDO_DEFAULT` to `BSS_PAM_SUDO_EXTENDED` (no time math —
-just which verbatim line is written). Config:
+Shifts every `tag=sudo` zone (shipped: the 19:00 `nosudo` zone) by
+`BSS_PAM_SUDO_DELTA`. Config:
 
 ```bash
 BSS_PAM_SUDO_ENABLE=true
-BSS_PAM_SUDO_DEFAULT="sudo; *; ${BSS_USER_NAME}; !Al1900-0500"   # normal cutoff 19:00
-BSS_PAM_SUDO_EXTENDED="sudo; *; ${BSS_USER_NAME}; !Al2000-0500"  # granted cutoff 20:00
+BSS_PAM_SUDO_TAG="sudo"
+BSS_PAM_SUDO_DELTA="1:00"     # 19:00 -> 20:00
 BSS_PAM_SUDO_WEEKLY_MAX=3
 ```
 
 ```shell
-bedtime-sudo-extra        # preview (extended rule + local time + budget), confirm, request
+bedtime-sudo-extra        # preview (shifted zones + local time + budget), confirm, request
 bedtime-sudo-extra -s     # show status only
 bedtime-sudo-extra -y     # skip the confirmation prompt
 ```
 
-The preview shows the extended rule and the current time so you can sanity-check
-the window before confirming (e.g. if it's already past the extended start,
-there's nothing to gain). The grant reverts to `DEFAULT` automatically at the
-next allowance-day. With `BSS_KILL_ROOT_SHELLS_START="sudo"` the root-shell
-terminator moves with the grant (see above); with a fixed start it still kills
-pre-opened root shells at the default cutoff. `bedtime-sudo-extra` is a user command deployed by
-`dotfiles-link` (it needs no root); the rest deploys with `install.sh`.
+The PAM rule and the root-shell terminator move with the grant.
 
 ## Bedtime extension — `bedtime-extra`
 
-Postpones tonight's **sleep + hard-shutdown** by a **fixed delta** (no per-night
-fiddling — you decide whether a whole extra hour is worth it). `BSS_SHUTDOWN_END`
-(the safe-zone start) is unchanged. Config:
+Postpones tonight's `tag=night` zones (shipped: suspend 22:00, shutdown 22:15)
+by a **fixed delta** (no per-night fiddling — you decide whether a whole extra
+hour and a half is worth it). The zone ends are unchanged. Config:
 
 ```bash
 BSS_EXTEND_ENABLE=true
-BSS_EXTEND_DELTA="1:00"     # fixed postponement (H:MM or minutes), 30-min multiple
+BSS_EXTEND_TAG="night"
+BSS_EXTEND_DELTA="1:30"     # fixed postponement (H:MM or minutes)
 BSS_EXTEND_WEEKLY_MAX=3
 ```
 
 ```shell
-bedtime-extra        # preview base->projected windows + budget, confirm, request
+bedtime-extra        # preview base->shifted zones + budget, confirm, request
 bedtime-extra -s     # status only
 ```
 
-Rules: it must be requested **before** the window opens — the tick rejects it
-once you're already in the sleep/shutdown window (a static postponement, not a
-mid-shutdown reprieve), so there's no "reboot and extend to keep going". It does
-**not** touch PAM — the 21:00 auth block stays put, so a late idle-lock still
-locks you out (by design). The shift reverts at the next allowance-day. The shift
-is validated first; a delta that would collapse a window is refused (base windows
-stand). `bedtime-extra` deploys via `dotfiles-link`.
+Rules: it must be requested **before** a tagged zone opens — the tick rejects it
+once you're already inside one (a static postponement, not a mid-shutdown
+reprieve), so there's no "reboot and extend to keep going". Untagged zones stay
+put: the 21:00 `nologin` zone still locks you out after an idle-lock (by
+design). A shift that reaches a zone's end disables that zone for the day.
 
 # ❓ FAQ
 

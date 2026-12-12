@@ -18,13 +18,6 @@ set -euo pipefail  # Fail if any command in a pipeline fails
 # Global constants
 declare -ri VERBOSITY_DEFAULT=0
 
-# Minimum required width of the sleep window (BSS_SLEEP_END - BSS_SLEEP_START),
-# in minutes. This is a FIXED, self-contained sanity floor — deliberately NOT
-# derived from the systemd timer interval. The script cannot see the .timer's
-# OnCalendar cadence (it lives in the unit, not this config), so coupling the
-# two would be a footgun. Keep it a plain constant.
-declare -ri MIN_SLEEP_WINDOW_MIN=15
-
 # File descriptor for the flock guard (assigned by _acquire_lock).
 declare LOCK_FD=""
 
@@ -214,14 +207,22 @@ if [[ "$DRY_RUN" == "true" ]]; then
   _log "DRY RUN MODE: Shutdown commands will be logged but not executed"
 fi
 
-# Sleep phase is opt-in: enabled only when start, end, and mode are all set.
-# With any of them unset the sleep path stays inert (behaviour as before).
-declare SLEEP_ENABLED=false
-if [[ -n "${BSS_SLEEP_START:-}" && -n "${BSS_SLEEP_END:-}" && -n "${BSS_SLEEP_MODE:-}" ]]; then
-  SLEEP_ENABLED=true
-fi
-declare -r SLEEP_ENABLED
-declare -i BSS_SLEEP_GRACE=${BSS_SLEEP_GRACE:-900}
+# Sleep mode for zones at level "suspend". An invalid value falls back to
+# suspend (with a warning) instead of aborting: a typo must not disable the zones.
+case "${BSS_SLEEP_MODE:=suspend}" in
+  suspend|hibernate|hybrid-sleep|suspend-then-hibernate) ;;
+  *)
+    _log_warn "Invalid BSS_SLEEP_MODE ['$BSS_SLEEP_MODE'] - must be one of: suspend, hibernate, hybrid-sleep, suspend-then-hibernate; using suspend."
+    BSS_SLEEP_MODE=suspend
+    ;;
+esac
+
+# Settings of the old window model; BSS_ZONES replaces them.
+for _old in BSS_SHUTDOWN_START BSS_SHUTDOWN_END BSS_SLEEP_START BSS_SLEEP_END BSS_TAMPER_START BSS_TAMPER_END \
+    BSS_KILL_ROOT_SHELLS_START BSS_PAM_SUDO_DEFAULT BSS_PAM_SUDO_EXTENDED BSS_ALLOWANCE_RESET_TIME; do
+  if [[ -n "${!_old:-}" ]]; then _log_warn "Config: $_old is obsolete and ignored (see BSS_ZONES)."; fi
+done
+unset _old
 
 # Echo config var NAME as a non-negative integer, or DEFAULT (with a warning) if
 # it is set to anything else: a typo must not abort the tick (no sleep at all).
@@ -235,10 +236,11 @@ _uint_or_default() {
     printf '%d' "$def"
   fi
 }
+BSS_SLEEP_GRACE=$(_uint_or_default BSS_SLEEP_GRACE 180)
 BSS_SLEEP_REGRACE=$(_uint_or_default BSS_SLEEP_REGRACE 30)
 BSS_WAKE_LIMIT=$(_uint_or_default BSS_WAKE_LIMIT 0)
 BSS_WAKE_LIMIT_MINUTES=$(_uint_or_default BSS_WAKE_LIMIT_MINUTES 15)
-_log_debug "SLEEP_ENABLED: $SLEEP_ENABLED (mode=${BSS_SLEEP_MODE:-<unset>}, grace=${BSS_SLEEP_GRACE}s, regrace=${BSS_SLEEP_REGRACE}s, wake limit=${BSS_WAKE_LIMIT}/${BSS_WAKE_LIMIT_MINUTES}m)"
+_log_debug "Sleep: mode=${BSS_SLEEP_MODE}, grace=${BSS_SLEEP_GRACE}s, regrace=${BSS_SLEEP_REGRACE}s, wake limit=${BSS_WAKE_LIMIT}/${BSS_WAKE_LIMIT_MINUTES}m)"
 # }}} = INITIALIZATION =======================================================
 
 # {{{ = FUNCTIONS ============================================================
@@ -257,74 +259,6 @@ _power_action() {
 
   _log "Executing: systemctl ${verb} ${args[*]}"
   systemctl "$verb" "${args[@]}"
-}
-
-# Resolves the current phase, echoing one of: shutdown | sleep | safe.
-# Bedtime-first precedence: the shutdown window wins wherever it is active,
-# so it can never be shadowed by a mis-set sleep window.
-_current_phase() {
-  local -r now=$(_tamper_now)
-  if _in_failsafe; then
-    echo "safe"
-  elif _in_window "$now" "$BSS_SHUTDOWN_START" "$BSS_SHUTDOWN_END"; then
-    echo "shutdown"
-  elif [[ "$SLEEP_ENABLED" == "true" ]] && _in_window "$now" "$BSS_SLEEP_START" "$BSS_SLEEP_END"; then
-    echo "sleep"
-  else
-    echo "safe"
-  fi
-}
-
-# Validates the sleep-phase configuration; hard-fails on an unusable setup so
-# problems surface immediately during --dry-run testing. No-op when sleep is
-# disabled. Arithmetic is done in minutes-since-midnight, normalised so that
-# sleep_start = 0, which collapses the midnight-wrap handling into one place.
-_validate_sleep_config() {
-  [[ "$SLEEP_ENABLED" == "true" ]] || return 0
-  _log_debug "Validating sleep-phase configuration..."
-
-  case "$BSS_SLEEP_MODE" in
-    suspend|hibernate|hybrid-sleep|suspend-then-hibernate) ;;
-    *)
-      _log_error "Invalid BSS_SLEEP_MODE ['$BSS_SLEEP_MODE'] - must be one of: suspend, hibernate, hybrid-sleep, suspend-then-hibernate. Exiting ..."
-      exit 1
-      ;;
-  esac
-
-  local -i s_start s_end d_start d_end
-  s_start=$(_hhmm_to_min "$BSS_SLEEP_START")
-  s_end=$(_hhmm_to_min "$BSS_SLEEP_END")
-  d_start=$(_hhmm_to_min "$BSS_SHUTDOWN_START")
-  d_end=$(_hhmm_to_min "$BSS_SHUTDOWN_END")
-
-  # Normalise every boundary onto a linear axis anchored at sleep_start (= 0).
-  local -ri se=$(( ( s_end   - s_start + 1440 ) % 1440 ))
-  local -ri ds=$(( ( d_start - s_start + 1440 ) % 1440 ))
-  local -ri de=$(( ( d_end   - s_start + 1440 ) % 1440 ))
-  # Sleep grace expressed in whole minutes (rounded up).
-  local -ri grace_min=$(( ( BSS_SLEEP_GRACE + 59 ) / 60 ))
-
-  _log_debug "Normalised (min, sleep_start=0): sleep_end=$se, shutdown_start=$ds, shutdown_end=$de, grace_min=$grace_min"
-
-  # Ordering + non-overlap: 0 = sleep_start < sleep_end <= shutdown_start < shutdown_end
-  if (( se <= 0 || se > ds || ds >= de )); then
-    _log_error "Invalid sleep window: require sleep_start < sleep_end <= shutdown_start < shutdown_end (no overlap, all within one <24h arc). Got sleep=[$BSS_SLEEP_START,$BSS_SLEEP_END) shutdown=[$BSS_SHUTDOWN_START,$BSS_SHUTDOWN_END). Exiting ..."
-    exit 1
-  fi
-
-  # Sleep phase, grace included, must complete before the sleep window closes.
-  if (( grace_min > se )); then
-    _log_error "Invalid sleep window: BSS_SLEEP_GRACE (${BSS_SLEEP_GRACE}s ≈ ${grace_min}m) does not fit inside the sleep window (${se}m). Exiting ..."
-    exit 1
-  fi
-
-  # Reject a pointlessly narrow sleep window.
-  if (( se < MIN_SLEEP_WINDOW_MIN )); then
-    _log_error "Invalid sleep window: width ${se}m is below the minimum of ${MIN_SLEEP_WINDOW_MIN}m. Exiting ..."
-    exit 1
-  fi
-
-  _log_info "Sleep-phase configuration valid: sleep=[$BSS_SLEEP_START,$BSS_SLEEP_END) mode=$BSS_SLEEP_MODE grace=${BSS_SLEEP_GRACE}s"
 }
 
 # Acquires a non-blocking flock so overlapping timer ticks (e.g. while a grace
@@ -375,20 +309,17 @@ _notify_user() {
     _log_warn "wall broadcast failed (no terminal sessions available)"
   }
 }
-# Exits the script if we are in the "Safe Zone" (neither shutdown nor sleep).
-# Used both for the initial gate and to re-check after a grace period (e.g. a
-# time jump across a resume) - we abort only once fully in the safe zone.
-_exit_if_safe_zone() {
-  if [[ "$(_current_phase)" == "safe" ]]; then
-    local -r current_time=$(_tamper_now)
-    if _in_failsafe; then
-      _log_info "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
-    else
-      _log_info "Current time ($(_format_time "$current_time")) is within the safe window [$(_format_time "${BSS_SHUTDOWN_END//:/}") to $(_format_time "${BSS_SHUTDOWN_START//:/}")]. Skipping."
-    fi
-    exit 0
+# Exits the script once nothing needs suspending or powering off any more (also
+# re-checked after a grace period, e.g. a time jump across a resume).
+_exit_if_released() {
+  _zone_level_now
+  (( ZONE_LVL >= BSS_LVL_SUSPEND )) && return 0
+  if _in_failsafe; then
+    _log_info "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
+  else
+    _log_info "$(_format_time "$(_tamper_now)"): level $(_level_name "$ZONE_LVL"), nothing to suspend or power off."
   fi
-  _log_debug "Current time is within an active (shutdown/sleep) window. Proceeding with checks."
+  exit 0
 }
 
 # Exits the script if one of the emergency overrides is enabled
@@ -692,59 +623,24 @@ _terminate_root_shells() {
   rm -f /run/sudo/ts/* 2>/dev/null || true
 }
 
-# Echo the start (HHMM) of the currently active sudo rule - EXTENDED while
-# today's sudo grant is active, else DEFAULT - so the terminator follows the
-# real sudo cutoff. Deliberately narrow: only a `!AlHHMM-HHMM` times field is
-# understood; anything else returns 1 (the caller warns and falls back).
-_sudo_rule_start() {
-  [[ "${BSS_PAM_SUDO_ENABLE:-false}" == "true" ]] || return 1
-  local rule="${BSS_PAM_SUDO_DEFAULT:-}"
-  _sudo_extended_active && rule="${BSS_PAM_SUDO_EXTENDED:-}"
-  local times="${rule##*;}"
-  times="${times//[[:space:]]/}"
-  [[ "$times" =~ ^!Al(([01][0-9]|2[0-3])[0-5][0-9])-[0-9]{4}$ ]] || return 1
-  printf '%s' "${BASH_REMATCH[1]}"
-}
-
-# Runs the root-shell terminator on EVERY tick within its own window
-# [BSS_KILL_ROOT_SHELLS_START, BSS_SHUTDOWN_END) - independent of the sleep and
-# shutdown phases. This clears lingering root shells EARLY (ideally from the sudo
-# cutoff, e.g. 19:00) and repeatedly, long before any bedtime notification -
-# which is when the "just stop the timer" impulse strikes and an open root shell
-# is the easy way out. START=sudo derives it from the active sudo rule (so a
-# sudo-extension grant moves it too); unset, or an underivable rule, falls back
-# to BSS_SHUTDOWN_START.
+# Runs the root-shell terminator; the caller only calls it while a zone at level
+# nosudo or higher is active (so it follows sudo grants and usage limits too).
 _maybe_terminate_root_shells() {
-  local -r mode="${BSS_KILL_ROOT_SHELLS:-false}"
-  case "$mode" in
-    list|true) ;;
+  case "${BSS_KILL_ROOT_SHELLS:-false}" in
+    list|true) _terminate_root_shells ;;
     *) return 0 ;;   # false/unset/invalid: _terminate_root_shells also re-checks
   esac
-  _in_failsafe && return 0
-
-  local kstart="${BSS_KILL_ROOT_SHELLS_START:-$BSS_SHUTDOWN_START}"
-  if [[ "$kstart" == "sudo" ]]; then
-    if ! kstart=$(_sudo_rule_start); then
-      kstart="$BSS_SHUTDOWN_START"
-      _log_warn "Root-shell terminator: cannot derive start from the active sudo rule (needs BSS_PAM_SUDO_ENABLE=true and a '!AlHHMM-HHMM' times field); falling back to BSS_SHUTDOWN_START ($(_format_time "$kstart"))."
-    fi
-  fi
-  local -r now=$(_tamper_now)
-  if ! _in_window "$now" "$kstart" "$BSS_SHUTDOWN_END"; then
-    _log_debug "Root-shell terminator: $(_format_time "$now") outside kill window [$(_format_time "${kstart//:/}"), $(_format_time "${BSS_SHUTDOWN_END//:/}")); skipping."
-    return 0
-  fi
-  _terminate_root_shells
 }
 
-# Sleep sequence: notify, wait out the sleep grace, then put the machine into
-# BSS_SLEEP_MODE. There is intentionally NO force fallback - a failed sleep just
-# retries on the next timer tick, and self-escalates to the shutdown phase by
-# time once the shutdown window opens.
+# Sleep sequence for zone IDX: notify, wait out the sleep grace, then put the
+# machine into BSS_SLEEP_MODE. There is intentionally NO force fallback - a
+# failed sleep just retries on the next tick (and a later shutdown zone, or the
+# wake limit, powers the machine off).
 _run_sleep_sequence() {
-  _log "Entering SLEEP phase (mode: $BSS_SLEEP_MODE)."
+  local -ri idx=$1
+  _log "Entering SLEEP phase (mode: $BSS_SLEEP_MODE, zone $(_format_time "$(_min_to_hhmm "${ZONE_START[idx]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[idx]}")") ${ZONE_SRC[idx]})."
   _exit_if_emergency_override
-  _sleep_state_update
+  _sleep_state_update "$(_zone_window_id "$idx")"
 
   # Wake limit: woken too often in this window -> power off, no user grace.
   local -ri wake_limit=${BSS_WAKE_LIMIT:-0} wakes=${#SLEEP_WAKES[@]}
@@ -772,7 +668,7 @@ _run_sleep_sequence() {
     sleep "$grace"
     # Re-check: abort only if we have reached the safe zone; otherwise honour
     # the promised sleep (a mid-grace time jump is handled by the next tick).
-    _exit_if_safe_zone
+    _exit_if_released
     _exit_if_emergency_override
   fi
 
@@ -781,7 +677,7 @@ _run_sleep_sequence() {
 
   # -i | --check-inhibitors=no: sleep despite inhibitors (e.g. Caffeine).
   _power_action "$BSS_SLEEP_MODE" -i || \
-    _log_warn "systemctl ${BSS_SLEEP_MODE} returned non-zero; will retry next tick, or the shutdown phase takes over by time."
+    _log_warn "systemctl ${BSS_SLEEP_MODE} returned non-zero; will retry next tick."
 }
 
 # Shutdown sequence: the original hard-shutdown ladder (graceful -> optional
@@ -799,7 +695,7 @@ _run_shutdown_sequence() {
     _log_info "Waiting ${BSS_GRACE_PERIOD_USER} seconds before proceeding to shutdown..."
     sleep "$BSS_GRACE_PERIOD_USER"
     # Run all checks again in case conditions have changed (e.g., system suspended -> "time jump")
-    _exit_if_safe_zone
+    _exit_if_released
     _exit_if_emergency_override
   fi
 
@@ -819,7 +715,7 @@ _run_shutdown_sequence() {
     _log_info "Waiting ${BSS_GRACE_PERIOD_SYSTEM} seconds for graceful shutdown..."
     sleep "$BSS_GRACE_PERIOD_SYSTEM"
     # Run all checks again in case conditions have changed (e.g., system suspended -> "time jump")
-    _exit_if_safe_zone
+    _exit_if_released
     _exit_if_emergency_override
 
     # Stage 3: Pre-shutdown Cleanup (Best-effort unmount)
@@ -866,14 +762,14 @@ _process_sudo_request() {
   SUDO_WEEK_COUNT=$(( SUDO_WEEK_COUNT + 1 ))
   _allowance_save
   _log "Sudo extension GRANTED (${SUDO_WEEK_COUNT}/${max} this week)."
-  _notify_user "Sudo extension granted (${SUDO_WEEK_COUNT}/${max} this week): ${BSS_PAM_SUDO_EXTENDED}"
+  _notify_user "Sudo extension granted (${SUDO_WEEK_COUNT}/${max} this week): zones tagged '${BSS_PAM_SUDO_TAG:-sudo}' start ${BSS_PAM_SUDO_DELTA:-0} later today."
   _do rm -f "$req"
 }
 
-# Grant a pending bedtime-extension request: a FIXED postponement of tonight's
-# sleep + shutdown. Only while still in the SAFE zone (a static postponement, not
-# a mid-shutdown reprieve - checked against the BASE windows, before _apply shifts
-# them). Daily (1) + weekly limits enforced against the root-owned ledger.
+# Grant a pending bedtime-extension request: a FIXED postponement of the start
+# of every zone tagged BSS_EXTEND_TAG. Only before such a zone has begun (a
+# static postponement, not a reprieve). Daily (1) + weekly limits enforced
+# against the root-owned ledger.
 _process_bedtime_request() {
   [[ "${BSS_EXTEND_ENABLE:-false}" == "true" ]] || return 0
   local -r req=$(_allowance_request_file bedtime)
@@ -884,8 +780,8 @@ _process_bedtime_request() {
     _log_info "Bedtime extension already active today; ignoring duplicate request."
     _do rm -f "$req"; return 0
   fi
-  if [[ "$(_current_phase)" != "safe" ]]; then
-    _log_warn "Bedtime extension DENIED: too late (already in the sleep/shutdown window)."
+  if _zone_tag_active_now "${BSS_EXTEND_TAG:-night}"; then
+    _log_warn "Bedtime extension DENIED: too late (a zone tagged '${BSS_EXTEND_TAG:-night}' is already active)."
     _notify_user "Bedtime extension denied: too late - already in the bedtime window."
     _do rm -f "$req"; return 0
   fi
@@ -904,34 +800,8 @@ _process_bedtime_request() {
   _do rm -f "$req"
 }
 
-# When today's bedtime grant is active, postpone sleep + shutdown by the fixed
-# delta (keep BSS_SHUTDOWN_END). Applied every tick while active. The shift is
-# validated non-fatally first (subshell _validate_sleep_config); if the delta
-# would collapse a window it is NOT applied and the base windows stand.
-_apply_bedtime_extension() {
-  _bedtime_extended_active || return 0
-  local -ri delta=$(_duration_to_min "${BSS_EXTEND_DELTA:-0}")
-  (( delta > 0 )) || return 0
-
-  local new_sd new_ss new_se
-  new_sd=$(_shift_hhmm "$BSS_SHUTDOWN_START" "$delta")
-  if [[ "$SLEEP_ENABLED" == "true" ]]; then
-    new_ss=$(_shift_hhmm "$BSS_SLEEP_START" "$delta")
-    new_se=$(_shift_hhmm "$BSS_SLEEP_END" "$delta")
-  fi
-
-  if ( BSS_SHUTDOWN_START="$new_sd"
-       if [[ "$SLEEP_ENABLED" == "true" ]]; then BSS_SLEEP_START="$new_ss"; BSS_SLEEP_END="$new_se"; fi
-       _validate_sleep_config >/dev/null 2>&1 ); then
-    BSS_SHUTDOWN_START="$new_sd"
-    if [[ "$SLEEP_ENABLED" == "true" ]]; then BSS_SLEEP_START="$new_ss"; BSS_SLEEP_END="$new_se"; fi
-    _log_info "Bedtime extension active (+${BSS_EXTEND_DELTA}): shutdown_start now $(_format_time "$BSS_SHUTDOWN_START"), sleep_start $(_format_time "${BSS_SLEEP_START:-0000}")."
-  else
-    _log_warn "Bedtime extension (+${BSS_EXTEND_DELTA}) would make an invalid window; NOT shifting tonight."
-  fi
-}
-
-# Main function: acquire the lock, validate, resolve the current phase, dispatch.
+# Main function: acquire the lock, load the zones, apply grants, re-render PAM,
+# then enforce the strictest zone active right now.
 main() {
   # Server guard: never power off / sleep a listed server (installed by mistake).
   if _is_server_host; then
@@ -939,44 +809,36 @@ main() {
     exit 0
   fi
   _acquire_lock
-  _log_info "Starting bedtime sequence..."
   _log_debug "Configuration: User=$BSS_USER_NAME, Grace periods: user=${BSS_GRACE_PERIOD_USER}s, system=${BSS_GRACE_PERIOD_SYSTEM}s, sleep=${BSS_SLEEP_GRACE}s"
 
-  # Allowance + PAM re-assert, every tick (each piece self-gates on its *_ENABLE):
-  # load the ledger, apply pending requests, re-render time.conf, publish the
-  # status snapshot the bedtime-*-extra commands read.
+  # Allowance + zones + PAM, every tick: load the ledger and zones, apply pending
+  # requests (then reload the zones, so a grant shifts them at once), re-render
+  # time.conf and publish the status snapshot.
   _allowance_load
-  # Capture the BASE (config) windows before any shift, so the status snapshot
-  # can show base-vs-projected and _write_status computes the projection.
-  BASE_SLEEP_START="${BSS_SLEEP_START:-}"
-  BASE_SLEEP_END="${BSS_SLEEP_END:-}"
-  BASE_SHUTDOWN_START="${BSS_SHUTDOWN_START}"
+  _zones_load
   _process_sudo_request
-  _process_bedtime_request      # safe-zone check uses the base windows (pre-shift)
-  _apply_bedtime_extension      # shift sleep/shutdown if a grant is active + valid
+  _process_bedtime_request
+  _zones_load
+  _zones_report_problems
+  if declare -F _usage_tick >/dev/null; then _usage_tick; fi
   _reassert_pam
   _write_status
 
-  _validate_sleep_config
+  _zone_level_now
+  local -ri level=$ZONE_LVL idx=$ZONE_IDX
+  _log_debug "Now $(_format_time "$(_tamper_now)"): level $(_level_name "$level") (zone index $idx, ${#ZONE_LEVEL[@]} zones, failsafe $(_format_time "$BSS_FAILSAFE_START")-$(_format_time "$BSS_FAILSAFE_END"))"
 
-  # Clear lingering root shells on every tick within the kill window - runs
-  # regardless of the phase below (including the "safe" evening before sleep).
-  _maybe_terminate_root_shells
+  # Clear lingering root shells on every tick while sudo is denied.
+  if (( level >= BSS_LVL_NOSUDO )); then _maybe_terminate_root_shells; fi
+  if declare -F _usage_warn >/dev/null; then _usage_warn "$level"; fi
 
-  local -r phase="$(_current_phase)"
-  _log_debug "Windows: now=$(_tamper_now) sleep=[${BSS_SLEEP_START:-off},${BSS_SLEEP_END:-off}) shutdown=[$BSS_SHUTDOWN_START,$BSS_SHUTDOWN_END) failsafe=[$BSS_FAILSAFE_START,$BSS_FAILSAFE_END)"
-  _log_debug "Resolved phase: $phase"
-  case "$phase" in
-    safe)
-      _exit_if_safe_zone  # logs and exits 0
-      ;;
-    sleep)
-      _run_sleep_sequence
-      ;;
-    shutdown)
-      _run_shutdown_sequence
-      ;;
-  esac
+  if (( level >= BSS_LVL_SHUTDOWN )); then
+    _run_shutdown_sequence
+  elif (( level == BSS_LVL_SUSPEND )); then
+    _run_sleep_sequence "$idx"
+  else
+    _exit_if_released   # logs and exits 0
+  fi
 }
 # }}} = FUNCTIONS ============================================================
 

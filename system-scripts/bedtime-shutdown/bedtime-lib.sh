@@ -96,6 +96,12 @@ _shift_hhmm() {
   printf "%02d%02d" "$(( m / 60 ))" "$(( m % 60 ))"
 }
 
+# Minutes since midnight -> HHMM (wraps at 24h).
+_min_to_hhmm() {
+  local -ri m=$(( ( $1 % 1440 + 1440 ) % 1440 ))
+  printf "%02d%02d" "$(( m / 60 ))" "$(( m % 60 ))"
+}
+
 # Parse a duration ("H:MM", "HH:MM", or plain minutes) to minutes. 0 on garbage.
 _duration_to_min() {
   local -r d="${1:-0}"
@@ -133,6 +139,170 @@ _failsafe_release_pam() {
 }
 # }}} = FAILSAFE WINDOW ======================================================
 
+# {{{ = ZONES ================================================================
+# Every enforced time window is one line of BSS_ZONES: "START END LEVEL [tag=X]".
+# Levels are cumulative (each includes the ones below it); where zones overlap,
+# the strictest wins. The tick adds dynamic zones (usage limits) to the same
+# arrays, so PAM, root-shell kill, tamper protection and sleep/shutdown all
+# derive from one place.
+declare -ra BSS_LEVEL_NAMES=(none locked nosudo nologin suspend shutdown)
+# shellcheck disable=SC2034  # some are only used by the sourcing scripts
+declare -ri BSS_LVL_LOCKED=1 BSS_LVL_NOSUDO=2 BSS_LVL_NOLOGIN=3 BSS_LVL_SUSPEND=4 BSS_LVL_SHUTDOWN=5
+
+# Parallel arrays, one entry per zone. Times are minutes since midnight; START
+# is the effective start (an extension may postpone it), BASE the configured one.
+declare -a ZONE_BASE=() ZONE_START=() ZONE_END=() ZONE_LEVEL=() ZONE_TAG=() ZONE_SRC=()
+declare -a ZONE_PROBLEMS=()
+declare ZONES_LOADED=false
+# Result of _zone_level_at / _zone_level_now: the level and the governing zone.
+# shellcheck disable=SC2034  # ZONE_IDX is read by bedtime-shutdown.sh
+declare -i ZONE_LVL=0 ZONE_IDX=-1
+
+# Level name -> number (1..5); returns 1 for an unknown name.
+_level_num() {
+  local -i i
+  for i in "${!BSS_LEVEL_NAMES[@]}"; do
+    if [[ "${BSS_LEVEL_NAMES[i]}" == "$1" ]]; then printf '%d' "$i"; return 0; fi
+  done
+  return 1
+}
+
+_level_name() { printf '%s' "${BSS_LEVEL_NAMES[$1]:-none}"; }
+
+_now_min() { _hhmm_to_min "$(_tamper_now)"; }
+
+# _zone_add START_MIN END_MIN LEVEL TAG SRC [BASE_MIN]
+_zone_add() {
+  ZONE_START+=("$1") ZONE_END+=("$2") ZONE_LEVEL+=("$3") ZONE_TAG+=("$4") ZONE_SRC+=("$5")
+  ZONE_BASE+=("${6:-$1}")
+}
+
+# Parse BSS_ZONES into the zone arrays, applying today's extension grants. A bad
+# line is recorded in ZONE_PROBLEMS and skipped, never fatal: a typo must not
+# block the machine (fail open; the failsafe window stays regardless).
+_zones_load() {
+  ZONE_BASE=() ZONE_START=() ZONE_END=() ZONE_LEVEL=() ZONE_TAG=() ZONE_SRC=()
+  ZONE_PROBLEMS=()
+  ZONES_LOADED=true
+  if [[ -z "${BSS_ZONES+x}" ]] || (( ${#BSS_ZONES[@]} == 0 )); then
+    ZONE_PROBLEMS+=("BSS_ZONES is empty or not set: nothing is enforced")
+    return 0
+  fi
+  local -r re='^([01][0-9]|2[0-3]):?[0-5][0-9]$'
+  local -ri ext_delta=$(_duration_to_min "${BSS_EXTEND_DELTA:-0}")
+  local -ri sudo_delta=$(_duration_to_min "${BSS_PAM_SUDO_DELTA:-0}")
+  local line s e lvl opts_str tok tag
+  local -a opts
+  local -i lnum sm em len shift_min
+  for line in "${BSS_ZONES[@]}"; do
+    [[ -z "${line//[[:space:]]/}" ]] && continue
+    read -r s e lvl opts_str <<<"$line" || true
+    read -r -a opts <<<"${opts_str:-}" || true
+    if [[ ! "$s" =~ $re || ! "$e" =~ $re ]]; then
+      ZONE_PROBLEMS+=("zone skipped (times must be HH:MM or HHMM): $line"); continue
+    fi
+    if ! lnum=$(_level_num "${lvl:-}") || (( lnum == 0 )); then
+      ZONE_PROBLEMS+=("zone skipped (level must be one of: ${BSS_LEVEL_NAMES[*]:1}): $line"); continue
+    fi
+    tag=""
+    for tok in "${opts[@]}"; do
+      case "$tok" in
+        tag=?*) tag=${tok#tag=} ;;
+        *) ZONE_PROBLEMS+=("zone '$line': unknown option '$tok' ignored") ;;
+      esac
+    done
+    sm=$(_hhmm_to_min "$s"); em=$(_hhmm_to_min "$e")
+    if (( sm == em )); then
+      ZONE_PROBLEMS+=("zone skipped (start equals end): $line"); continue
+    fi
+    # Extension grants postpone the START of every zone carrying their tag.
+    shift_min=0
+    if [[ -n "$tag" && "$tag" == "${BSS_EXTEND_TAG:-night}" ]] && _bedtime_extended_active; then
+      shift_min=$(( shift_min + ext_delta ))
+    fi
+    if [[ -n "$tag" && "$tag" == "${BSS_PAM_SUDO_TAG:-sudo}" ]] && _sudo_extended_active; then
+      shift_min=$(( shift_min + sudo_delta ))
+    fi
+    len=$(( ( em - sm + 1440 ) % 1440 ))
+    (( shift_min >= len )) && lnum=0   # postponed past its end: inactive today
+    _zone_add "$(( ( sm + shift_min ) % 1440 ))" "$em" "$lnum" "$tag" static "$sm"
+  done
+  return 0
+}
+
+_zones_ensure() { [[ "$ZONES_LOADED" == true ]] || _zones_load; }
+
+# Log what _zones_load skipped or ignored.
+_zones_report_problems() {
+  local p
+  for p in "${ZONE_PROBLEMS[@]}"; do _log_warn "Config: $p"; done
+  return 0
+}
+
+# True if zone I covers minute M (half-open, midnight-wrap aware).
+_zone_covers() {
+  local -ri i=$1 m=$2
+  local -ri s=${ZONE_START[i]} e=${ZONE_END[i]}
+  if (( s < e )); then (( m >= s && m < e )); else (( m >= s || m < e )); fi
+}
+
+# Set ZONE_LVL / ZONE_IDX to the strictest zone covering minute M (0 / -1: none).
+_zone_level_at() {
+  local -ri m=$1
+  local -i i
+  ZONE_LVL=0 ZONE_IDX=-1
+  for i in "${!ZONE_LEVEL[@]}"; do
+    (( ZONE_LEVEL[i] > ZONE_LVL )) || continue
+    if _zone_covers "$i" "$m"; then ZONE_LVL=${ZONE_LEVEL[i]} ZONE_IDX=$i; fi
+  done
+  return 0
+}
+
+# Level right now; always 0 inside the failsafe window.
+_zone_level_now() {
+  _zones_ensure
+  # shellcheck disable=SC2034
+  if _in_failsafe; then ZONE_LVL=0 ZONE_IDX=-1; return 0; fi
+  _zone_level_at "$(_now_min)"
+}
+
+# Echo (HHMM) the first minute from now at which the level drops below LEVEL,
+# or the failsafe window opens, whichever comes first.
+_zone_level_until() {
+  _zones_ensure
+  local -ri want=$1 now=$(_now_min) fs=$(_hhmm_to_min "$BSS_FAILSAFE_START")
+  local -i k m=now
+  for (( k = 1; k <= 1440; k++ )); do
+    m=$(( ( now + k ) % 1440 ))
+    (( m == fs )) && break
+    _zone_level_at "$m"
+    (( ZONE_LVL < want )) && break
+  done
+  _min_to_hhmm "$m"
+}
+
+# True if a zone with TAG covers now (configured start, i.e. without extension).
+_zone_tag_active_now() {
+  local -r tag=$1
+  local -ri now=$(_now_min)
+  local -i i s e
+  for i in "${!ZONE_TAG[@]}"; do
+    [[ "${ZONE_TAG[i]}" == "$tag" ]] || continue
+    s=${ZONE_BASE[i]} e=${ZONE_END[i]}
+    if (( s < e ? (now >= s && now < e) : (now >= s || now < e) )); then return 0; fi
+  done
+  return 1
+}
+
+# Identifies one occurrence of zone I: the date + time it started, and its source.
+_zone_window_id() {
+  local -ri i=$1 now=$(_now_min) epoch=$(_now_epoch)
+  local -ri s=${ZONE_START[i]}
+  local -ri elapsed=$(( ( now - s + 1440 ) % 1440 ))
+  printf '%sT%s-%s' "$(date -d "@$(( epoch - elapsed * 60 ))" +%F)" "$(_min_to_hhmm "$s")" "${ZONE_SRC[i]}"
+}
+# }}} = ZONES ================================================================
+
 # {{{ = SLEEP STATE (re-sleep + wake limit) ==================================
 # Each tick is a fresh process, so "have we already put the machine to sleep in
 # this window, and how often was it woken since" lives in a one-line state file:
@@ -153,18 +323,13 @@ _suspend_marker() {
   printf '%s:%s' "${boot:-?}" "${count:-?}"
 }
 
-# Identifies one occurrence of the sleep window: the date + time it opened.
-_sleep_window_id() {
-  local -ri elapsed=$(( ( $(_hhmm_to_min "$(_tamper_now)") - $(_hhmm_to_min "$BSS_SLEEP_START") + 1440 ) % 1440 ))
-  printf '%sT%s' "$(date -d "-${elapsed} minutes" +%F)" "${BSS_SLEEP_START//:/}"
-}
-
-# Called on every sleep-phase tick. Sets SLEEP_REENTRY and SLEEP_WAKES (wakes
-# within the last BSS_WAKE_LIMIT_MINUTES in this window), then saves the state.
+# Called on every sleep-phase tick with the window id (_zone_window_id). Sets
+# SLEEP_REENTRY and SLEEP_WAKES (wakes within the last BSS_WAKE_LIMIT_MINUTES in
+# this window), then saves the state.
 _sleep_state_update() {
   local -r file="${BSS_SLEEP_STATE_FILE:-$BSS_SLEEP_STATE_DEFAULT}"
-  local -r id=$(_sleep_window_id) marker=$(_suspend_marker)
-  local -r now=$(date +%s)
+  local -r id=$1 marker=$(_suspend_marker)
+  local -r now=$(_now_epoch)
   local -ri keep_s=$(( ${BSS_WAKE_LIMIT_MINUTES:-15} * 60 ))
   local old_id="" old_marker="" old_wakes="" t
   SLEEP_REENTRY=false
@@ -221,12 +386,12 @@ _dow_to_iso() {
   esac
 }
 
-# The current allowance-day (YYYY-MM-DD), rolling at BSS_ALLOWANCE_RESET_TIME:
-# shifting "now" back by the reset time puts the hours before it on the previous
-# day, so a 23:00 grant and its post-midnight life share one allowance-day.
+# The current day (YYYY-MM-DD), rolling at BSS_DAY_RESET: shifting "now" back by
+# the reset time puts the hours before it on the previous day, so a 23:00 grant
+# and its post-midnight life share one day. Used by the allowances and usage.
 _allowance_today() {
-  local -ri reset_min=$(_hhmm_to_min "${BSS_ALLOWANCE_RESET_TIME:-08:00}")
-  date -d "-${reset_min} minutes" +%F
+  local -ri reset_min=$(_hhmm_to_min "${BSS_DAY_RESET:-05:00}")
+  date -d "@$(( $(_now_epoch) - reset_min * 60 ))" +%F
 }
 
 # The week-anchor date = the most recent RESET_DOW on/before the allowance-day.
@@ -291,57 +456,57 @@ _allowance_request_file() {
   printf '%s/request.%s' "$dir" "$1"
 }
 
-# True when today's sudo grant is active (so the render emits the EXTENDED rule).
+# True when today's sudo grant is active (zones tagged BSS_PAM_SUDO_TAG start later).
 _sudo_extended_active() {
   [[ "${BSS_PAM_SUDO_ENABLE:-false}" == "true" ]] || return 1
   [[ -n "${SUDO_LAST_DAY:-}" && "${SUDO_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]]
 }
 
-# True when today's bedtime grant is active (so the tick shifts the windows).
+# True when today's bedtime grant is active (zones tagged BSS_EXTEND_TAG start later).
 _bedtime_extended_active() {
   [[ "${BSS_EXTEND_ENABLE:-false}" == "true" ]] || return 1
   [[ -n "${BEDTIME_LAST_DAY:-}" && "${BEDTIME_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]]
 }
 
-# Publish a world-readable status snapshot for the bedtime-*-extra commands.
-# Written key=value (the commands PARSE, never source, so unquoted spaces and the
-# ';' in rule lines are fine). No-op in dry-run.
+# Publish a world-readable status snapshot for bedtime-status and the
+# bedtime-*-extra commands. Written key=value; the commands PARSE it, never
+# source it. ZONE_<n>="BASE_START START END LEVEL TAG SRC" (HH:MM, TAG "-" if
+# none). No-op in dry-run.
 _write_status() {
   local -r f="${BSS_STATUS_FILE:-$BSS_STATUS_FILE_DEFAULT}"
   if [[ "${DRY_RUN:-false}" == "true" ]]; then _log_debug "[DRY-RUN] would update status: $f"; return 0; fi
+  _zones_ensure
   mkdir -p "$(dirname "$f")" 2>/dev/null || true
   local tmp; tmp=$(mktemp) || return 1
-  # Bedtime extension display values: base vs projected (base + delta) windows.
-  # BASE_* are captured by the tick before it shifts; fall back to the config
-  # values (e.g. when re-arm writes the status).
-  local -ri _ext_min=$(_duration_to_min "${BSS_EXTEND_DELTA:-0}")
-  local _b_sd="${BASE_SHUTDOWN_START:-${BSS_SHUTDOWN_START:-}}"
-  local _b_ss="${BASE_SLEEP_START:-${BSS_SLEEP_START:-}}"
-  local _p_sd="" _p_ss=""
-  [[ -n "$_b_sd" ]] && _p_sd=$(_shift_hhmm "$_b_sd" "$_ext_min")
-  [[ -n "$_b_ss" ]] && _p_ss=$(_shift_hhmm "$_b_ss" "$_ext_min")
+  local -i i n=0
   {
-    echo "# bedtime-shutdown status ($(date -Is 2>/dev/null)); read by bedtime-*-extra"
+    echo "# bedtime-shutdown status ($(date -Is 2>/dev/null)); read by bedtime-status, bedtime-*-extra"
+    echo "UPDATED=$(_now_epoch)"
     echo "REQUEST_DIR=$(dirname "$(_allowance_request_file sudo)")"
-    echo "ALLOWANCE_TODAY=${ALLOWANCE_TODAY}"
-    echo "ALLOWANCE_ANCHOR=${ALLOWANCE_ANCHOR}"
+    echo "DAY=${ALLOWANCE_TODAY:-}"
+    echo "DAY_RESET=$(_format_time "${BSS_DAY_RESET:-05:00}")"
+    echo "FAILSAFE=$(_format_time "$BSS_FAILSAFE_START") $(_format_time "$BSS_FAILSAFE_END")"
+    for i in "${!ZONE_LEVEL[@]}"; do
+      n+=1
+      echo "ZONE_${n}=$(_format_time "$(_min_to_hhmm "${ZONE_BASE[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_START[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_END[i]}")") $(_level_name "${ZONE_LEVEL[i]}") ${ZONE_TAG[i]:--} ${ZONE_SRC[i]}"
+    done
+    echo "ZONE_COUNT=${n}"
+    echo "ALLOWANCE_TODAY=${ALLOWANCE_TODAY:-}"
     echo "ALLOWANCE_RESET_DOW=${BSS_ALLOWANCE_RESET_DOW:-monday}"
-    echo "ALLOWANCE_RESET_TIME=${BSS_ALLOWANCE_RESET_TIME:-08:00}"
+    echo "ALLOWANCE_RESET_TIME=$(_format_time "${BSS_DAY_RESET:-05:00}")"
     echo "SUDO_ENABLE=${BSS_PAM_SUDO_ENABLE:-false}"
+    echo "SUDO_TAG=${BSS_PAM_SUDO_TAG:-sudo}"
+    echo "SUDO_DELTA=${BSS_PAM_SUDO_DELTA:-}"
     echo "SUDO_WEEKLY_MAX=${BSS_PAM_SUDO_WEEKLY_MAX:-3}"
-    echo "SUDO_WEEK_COUNT=${SUDO_WEEK_COUNT}"
-    echo "SUDO_ACTIVE_TODAY=$([[ "${SUDO_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]] && echo true || echo false)"
-    echo "SUDO_DEFAULT_RULE=${BSS_PAM_SUDO_DEFAULT:-}"
-    echo "SUDO_EXTENDED_RULE=${BSS_PAM_SUDO_EXTENDED:-}"
+    echo "SUDO_WEEK_COUNT=${SUDO_WEEK_COUNT:-0}"
+    echo "SUDO_ACTIVE_TODAY=$([[ -n "${SUDO_LAST_DAY:-}" && "${SUDO_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]] && echo true || echo false)"
     echo "BEDTIME_ENABLE=${BSS_EXTEND_ENABLE:-false}"
-    echo "BEDTIME_WEEKLY_MAX=${BSS_EXTEND_WEEKLY_MAX:-3}"
-    echo "BEDTIME_WEEK_COUNT=${BEDTIME_WEEK_COUNT}"
-    echo "BEDTIME_ACTIVE_TODAY=$([[ "${BEDTIME_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]] && echo true || echo false)"
+    echo "BEDTIME_TAG=${BSS_EXTEND_TAG:-night}"
     echo "BEDTIME_DELTA=${BSS_EXTEND_DELTA:-}"
-    echo "BEDTIME_BASE_SHUTDOWN=${_b_sd:+$(_format_time "$_b_sd")}"
-    echo "BEDTIME_PROJECTED_SHUTDOWN=${_p_sd:+$(_format_time "$_p_sd")}"
-    echo "BEDTIME_BASE_SLEEP=${_b_ss:+$(_format_time "$_b_ss")}"
-    echo "BEDTIME_PROJECTED_SLEEP=${_p_ss:+$(_format_time "$_p_ss")}"
+    echo "BEDTIME_WEEKLY_MAX=${BSS_EXTEND_WEEKLY_MAX:-3}"
+    echo "BEDTIME_WEEK_COUNT=${BEDTIME_WEEK_COUNT:-0}"
+    echo "BEDTIME_ACTIVE_TODAY=$([[ -n "${BEDTIME_LAST_DAY:-}" && "${BEDTIME_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]] && echo true || echo false)"
+    declare -F _usage_status_lines >/dev/null && _usage_status_lines
   } > "$tmp"
   install -m 0644 "$tmp" "$f" 2>/dev/null || mv "$tmp" "$f"
   rm -f "$tmp" 2>/dev/null || true
@@ -368,10 +533,10 @@ _pam_rule_valid() {
 
 # Re-assert the PAM time.conf rules inside a managed marker block (tail of file).
 # Verify-only for common-account (editing it risks breaking pam-auth-update).
-# Static rules come verbatim from BSS_PAM_BLOCK; the sudo rule is appended from
-# the DEFAULT/EXTENDED pair per the current allowance state (so the sudo-extension
-# grant takes effect just by swapping which line is written). Callable from both
-# re-arm (08/12/16+boot) and the tick (to apply an evening sudo grant).
+# One rule per zone (static + dynamic) at level nosudo or higher: nosudo denies
+# the sudo service, nologin and above deny every service. pam_time ANDs all
+# matching lines, so overlapping zones need no merging. BSS_PAM_BLOCK lines are
+# appended verbatim. Called by re-arm and by every tick (grants, usage limits).
 _reassert_pam() {
   local failsafe=false
   _in_failsafe && failsafe=true
@@ -404,45 +569,40 @@ _reassert_pam() {
     return 0
   fi
 
-  # Static rules (verbatim from the array) ...
   local -a valid=()
   local line
-  if [[ -n "${BSS_PAM_BLOCK+x}" ]]; then
-    for line in "${BSS_PAM_BLOCK[@]}"; do
-      [[ -z "${line//[[:space:]]/}" ]] && continue      # skip blank lines
+  if [[ "$failsafe" != true ]]; then
+    _zones_ensure
+    local -i i
+    local times
+    for i in "${!ZONE_LEVEL[@]}"; do
+      (( ZONE_LEVEL[i] >= BSS_LVL_NOSUDO )) || continue
+      times="!Al$(_min_to_hhmm "${ZONE_START[i]}")-$(_min_to_hhmm "${ZONE_END[i]}")"
+      if (( ZONE_LEVEL[i] >= BSS_LVL_NOLOGIN )); then
+        line="*; *; ${BSS_USER_NAME}; ${times}"
+      else
+        line="sudo; *; ${BSS_USER_NAME}; ${times}"
+      fi
       _pam_rule_valid "$line" && valid+=("$line")
     done
-  fi
-
-  # ... plus the sudo rule from the DEFAULT/EXTENDED pair (allowance-driven).
-  if [[ "${BSS_PAM_SUDO_ENABLE:-false}" == "true" ]]; then
-    local sudo_line
-    if _sudo_extended_active; then
-      sudo_line="${BSS_PAM_SUDO_EXTENDED:-}"
-      _log_debug "Sudo extension active today; emitting EXTENDED sudo rule."
-    else
-      sudo_line="${BSS_PAM_SUDO_DEFAULT:-}"
+    if [[ -n "${BSS_PAM_BLOCK+x}" ]]; then
+      for line in "${BSS_PAM_BLOCK[@]}"; do
+        [[ -z "${line//[[:space:]]/}" ]] && continue      # skip blank lines
+        _pam_rule_valid "$line" && valid+=("$line")
+      done
     fi
-    if [[ -n "${sudo_line//[[:space:]]/}" ]] && _pam_rule_valid "$sudo_line"; then
-      valid+=("$sudo_line")
-    fi
-  fi
-
-  [[ "$failsafe" == true ]] && valid=()
-
-  if [[ "$failsafe" != true ]] && (( ${#valid[@]} == 0 )); then
-    _log_warn "No valid PAM rules (BSS_PAM_BLOCK + sudo pair); leaving time.conf unchanged."
-    return 0
   fi
 
   # Build the managed block from the validated rules (written verbatim).
   local block
   block="${begin}"$'\n'
-  block+="# Regenerated from ${CONFIG_FILE:-/etc/bedtime-shutdown.conf} (BSS_PAM_BLOCK + sudo pair) by the bedtime tick / re-arm."$'\n'
+  block+="# Regenerated from ${CONFIG_FILE:-/etc/bedtime-shutdown.conf} (BSS_ZONES + BSS_PAM_BLOCK) by the bedtime tick / re-arm."$'\n'
   block+="# Manual edits from the begin-marker to EOF are overwritten on re-arm."$'\n'
   block+="# pam_time ANDs all matching rules; format: <services>; <ttys>; <users>; <times>"$'\n'
   if [[ "$failsafe" == true ]]; then
     block+="${failsafe_note}"$'\n'
+  elif (( ${#valid[@]} == 0 )); then
+    block+="# No zone at level nosudo or higher is active: no rules."$'\n'
   else
     for line in "${valid[@]}"; do
       block+="${line}"$'\n'
@@ -581,31 +741,34 @@ _confirm_hostname() {
 # }}} = SERVER GUARD =========================================================
 
 # {{{ = TAMPER PROTECTION ====================================================
-# Friction against impulsive bypasses (uninstall, unlock, redeploy) inside a
-# protected daily window (BSS_TAMPER_START/END). Off when unset or invalid.
-declare -ri BSS_TAMPER_MIN_GAP_MIN=60   # minimal unprotected time per day
+# Friction against impulsive bypasses (uninstall, unlock, redeploy) while any
+# zone (level locked or higher) is active. Never inside the failsafe window.
 declare -ri BSS_TAMPER_LEN_MIN=20 BSS_TAMPER_LEN_MAX=1000
 
-_tamper_enabled() { [[ -n "${BSS_TAMPER_START:-}" || -n "${BSS_TAMPER_END:-}" ]]; }
+# True if any zone is configured (every level includes "locked").
+_tamper_enabled() {
+  _zones_ensure
+  local -i i
+  for i in "${!ZONE_LEVEL[@]}"; do
+    (( ZONE_LEVEL[i] >= BSS_LVL_LOCKED )) && return 0
+  done
+  return 1
+}
+
+_now_epoch() {
+  if _bss_test_env BSS_TEST_EPOCH; then printf '%s' "$BSS_TEST_EPOCH"; return 0; fi
+  date +%s
+}
 
 _tamper_now() {
   if _bss_test_env BSS_TEST_NOW; then printf '%s' "${BSS_TEST_NOW//:/}"; return 0; fi
+  if _bss_test_env BSS_TEST_EPOCH; then date -d "@${BSS_TEST_EPOCH}" +%H%M; return 0; fi
   date +%H%M
 }
 
 # Print every problem with the tamper settings (none = valid); 1 if invalid.
 _tamper_validate() {
-  local -r re='^([01][0-9]|2[0-3]):?[0-5][0-9]$'
-  local -i bad=0 delay expiry gap
-  if [[ ! "${BSS_TAMPER_START:-}" =~ $re || ! "${BSS_TAMPER_END:-}" =~ $re ]]; then
-    echo "BSS_TAMPER_START/END must both be set as HHMM or HH:MM (got '${BSS_TAMPER_START:-}'-'${BSS_TAMPER_END:-}')"
-    return 1
-  fi
-  gap=$(( ( $(_hhmm_to_min "$BSS_TAMPER_START") - $(_hhmm_to_min "$BSS_TAMPER_END") + 1440 ) % 1440 ))
-  if (( gap < BSS_TAMPER_MIN_GAP_MIN )); then
-    echo "the protected window $(_format_time "$BSS_TAMPER_START")-$(_format_time "$BSS_TAMPER_END") leaves only ${gap} min/day unprotected (minimum ${BSS_TAMPER_MIN_GAP_MIN}); uninstall/unlock would be (nearly) impossible"
-    bad=1
-  fi
+  local -i bad=0 delay expiry
   delay=${BSS_TAMPER_UNINSTALL_DELAY_H:-24}
   expiry=${BSS_TAMPER_REQUEST_EXPIRY_H:-72}
   if (( expiry < delay + 24 )); then
@@ -619,7 +782,7 @@ _tamper_validate() {
   return "$bad"
 }
 
-# True if tamper protection is configured, valid and the window is open now.
+# True if tamper protection is configured, valid and a zone is active now.
 # An invalid config counts as OFF (with a warning): it must never lock you out.
 _tamper_active() {
   _tamper_enabled || return 1
@@ -629,7 +792,8 @@ _tamper_active() {
     _log_warn "Tamper protection config invalid, treated as OFF: ${problems//$'\n'/; }"
     return 1
   fi
-  _in_window "$(_tamper_now)" "$BSS_TAMPER_START" "$BSS_TAMPER_END"
+  _zone_level_now
+  (( ZONE_LVL >= BSS_LVL_LOCKED ))
 }
 
 # True if tamper protection applies at all (configured + valid, not a server).
@@ -648,9 +812,10 @@ _tamper_in_rescue() {
 # Log why ACTION is refused right now (inside the protected window).
 _tamper_refuse() {
   local -r action=$1
-  _log_error "Tamper protection: '$action' is blocked between $(_format_time "$BSS_TAMPER_START") and $(_format_time "$BSS_TAMPER_END")."
+  local until; until=$(_zone_level_until "$BSS_LVL_LOCKED")
+  _log_error "Tamper protection: '$action' is blocked while a zone is active (until $(_format_time "$until"))."
   _tamper_in_rescue && _log_error "Rescue/emergency mode does not lift this."
-  _log_error "Sleep on it. Try again after $(_format_time "$BSS_TAMPER_END")."
+  _log_error "Sleep on it. Try again after $(_format_time "$until")."
 }
 
 # Gate for a weakening ACTION: 0 = may proceed (challenge passed, or protection

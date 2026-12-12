@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Show today's bedtime zones (active + upcoming) and usage limits, from the
+# status snapshot the root bedtime tick publishes every minute. Runs as YOU.
+
+set -euo pipefail
+
+declare -r STATUS_FILE="${BSS_STATUS_FILE:-/run/bedtime-shutdown/status}"
+declare SHOW_ALL=false
+declare -ra LEVELS=(none locked nosudo nologin suspend shutdown)
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [-a] [-h]
+
+Show today's bedtime zones and usage limits (day starts at the configured
+BSS_DAY_RESET). Times include extension grants.
+
+  -a, --all    Also list today's zones that are already over.
+  -h, --help   Show this help.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -a|--all)  SHOW_ALL=true ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "bedtime-status: unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [[ ! -r "$STATUS_FILE" ]]; then
+  echo "bedtime-status: no status at $STATUS_FILE (the bedtime service may not have run yet)." >&2
+  exit 1
+fi
+declare -A S=()
+while IFS='=' read -r k v; do
+  [[ -z "$k" || "$k" == \#* ]] && continue
+  S["$k"]="$v"
+done < "$STATUS_FILE"
+if [[ -z "${S[ZONE_COUNT]:-}" || -z "${S[UPDATED]:-}" ]]; then
+  echo "bedtime-status: $STATUS_FILE is from an older bedtime-shutdown (no zones); redeploy it." >&2
+  exit 1
+fi
+
+# HH:MM -> minutes since midnight.
+to_min() { echo $(( 10#${1%%:*} * 60 + 10#${1##*:} )); }
+# minutes -> HH:MM
+fmt() { printf '%02d:%02d' $(( ($1 % 1440) / 60 )) $(( $1 % 60 )); }
+# minutes -> "1h05" / "25m"
+dur() { if (( $1 >= 60 )); then printf '%dh%02d' $(( $1 / 60 )) $(( $1 % 60 )); else printf '%dm' "$1"; fi; }
+level_num() { local i; for i in "${!LEVELS[@]}"; do [[ "${LEVELS[i]}" == "$1" ]] && { echo "$i"; return; }; done; echo 0; }
+
+declare -i now reset now_off age
+now=$(to_min "$(date +%H:%M)")
+reset=$(to_min "${S[DAY_RESET]:-05:00}")
+now_off=$(( ( now - reset + 1440 ) % 1440 ))
+age=$(( ( $(date +%s) - ${S[UPDATED]:-0} ) / 60 ))
+declare -i fs_start fs_end
+read -r fs_a fs_b <<<"${S[FAILSAFE]:-09:00 10:00}"
+fs_start=$(to_min "$fs_a"); fs_end=$(to_min "$fs_b")
+
+# One row per zone: "offset|state|text", offset = start minutes after the reset.
+declare -a rows=()
+declare -i n s e len off now_level=0 next_off=-1
+declare next_text=""
+for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
+  read -r _ start end level tag src <<<"${S[ZONE_$n]:-}" || continue
+  [[ "$level" == none ]] && continue   # postponed past its end today
+  s=$(to_min "$start"); e=$(to_min "$end")
+  len=$(( ( e - s + 1440 ) % 1440 ))
+  off=$(( ( s - reset + 1440 ) % 1440 ))
+  label="$level"
+  [[ "$tag" != "-" ]] && label+=" [$tag]"
+  [[ "$src" != static ]] && label+=" ($src)"
+  # active: covers now (the occurrence may have started before the reset)
+  if (( ( now - s + 1440 ) % 1440 < len )); then
+    state=active
+    (( $(level_num "$level") > now_level )) && now_level=$(level_num "$level")
+  elif (( off > now_off )); then
+    state=upcoming
+    if (( $(level_num "$level") >= 4 )) && (( next_off < 0 || off < next_off )); then
+      next_off=$off next_text="$level at $start (in $(dur $(( off - now_off ))))"
+    fi
+  else
+    state=past
+  fi
+  rows+=("$(printf '%04d|%s|%s-%s  %s' "$off" "$state" "$start" "$end" "$label")")
+done
+
+in_failsafe=false
+(( now >= fs_start && now < fs_end )) && in_failsafe=true
+
+echo "Bedtime status $(fmt "$now") (snapshot ${age} min old; day starts $(fmt "$reset"))"
+if [[ "$in_failsafe" == true ]]; then
+  echo "  now:   failsafe window ${fs_a}-${fs_b}: nothing enforced"
+else
+  echo "  now:   ${LEVELS[now_level]}"
+fi
+[[ -n "$next_text" ]] && echo "  next:  $next_text"
+(( age > 5 )) && echo "  WARNING: snapshot is ${age} min old - is bedtime.timer running?"
+echo
+echo "Zones today:"
+while IFS='|' read -r _ state text; do
+  case "$state" in
+    active)   printf '  > %s  (active)\n' "$text" ;;
+    upcoming) printf '    %s\n' "$text" ;;
+    past)     [[ "$SHOW_ALL" == true ]] && printf '  - %s  (over)\n' "$text" ;;
+  esac
+done < <(printf '%s\n' "${rows[@]}" | LC_ALL=C sort)
+exit 0

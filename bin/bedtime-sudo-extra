@@ -20,8 +20,8 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [-y] [-s] [-h]
 
-Request a sudo-cutoff extension for tonight (swaps the sudo time.conf rule to its
-EXTENDED variant for the rest of today). Enforced root-side: once per day, a
+Request a sudo-cutoff extension for tonight (postpones the start of the zones
+tagged for it, for the rest of today). Enforced root-side: once per day, a
 configurable number of times per week.
 
   -y, --yes      Skip the confirmation prompt.
@@ -53,7 +53,31 @@ else
   echo "You can still request; the service validates it on its next run." >&2
 fi
 
+# Minutes of a duration ("H:MM" or plain minutes); 0 on garbage.
+dur_min() {
+  if [[ "$1" =~ ^([0-9]+):([0-9]{1,2})$ ]]; then echo $(( 10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]} ))
+  elif [[ "$1" =~ ^[0-9]+$ ]]; then echo $(( 10#$1 ))
+  else echo 0; fi
+}
+
+# Print "  START-END LEVEL  ->  NEW_START-END" for every zone tagged TAG,
+# postponed by DELTA minutes (from the status ZONE_<n> lines).
+tagged_zones() {
+  local -r want_tag=$1
+  local -ri shift_min=$2
+  local -i n m
+  local base end level ztag src
+  for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
+    read -r base _ end level ztag src <<<"${S[ZONE_$n]:-}" || continue
+    [[ "$ztag" == "$want_tag" && "$src" == static ]] || continue
+    m=$(( ( 10#${base%%:*} * 60 + 10#${base##*:} + shift_min ) % 1440 ))
+    printf '  %s-%s %-8s -> %02d:%02d-%s\n' "$base" "$end" "$level" $(( m / 60 )) $(( m % 60 )) "$end"
+  done
+}
+
 declare now; now="$(date '+%H:%M:%S')"; declare -r now
+declare -r tag="${S[SUDO_TAG]:-sudo}"
+declare -i delta; delta=$(dur_min "${S[SUDO_DELTA]:-0}"); declare -r delta
 declare -ri max=${S[SUDO_WEEKLY_MAX]:-0}
 declare -ri used=${S[SUDO_WEEK_COUNT]:-0}
 declare -ri left=$(( max - used < 0 ? 0 : max - used ))
@@ -63,8 +87,8 @@ if [[ "$STATUS_ONLY" == true ]]; then
   echo "  enabled:        ${S[SUDO_ENABLE]:-unknown}"
   echo "  active today:   ${S[SUDO_ACTIVE_TODAY]:-unknown}"
   echo "  used this week: ${used}/${max} (resets ${S[ALLOWANCE_RESET_DOW]:-?} ${S[ALLOWANCE_RESET_TIME]:-?})"
-  echo "  default rule:   ${S[SUDO_DEFAULT_RULE]:-?}"
-  echo "  extended rule:  ${S[SUDO_EXTENDED_RULE]:-?}"
+  echo "  zones tagged '${tag}' (configured -> with extension):"
+  tagged_zones "$tag" "$delta"
   exit 0
 fi
 
@@ -83,9 +107,10 @@ fi
 
 echo "Extend sudo for tonight:"
 echo "  now:            ${now}"
-echo "  rule becomes:   ${S[SUDO_EXTENDED_RULE]:-<unknown; service will apply configured value>}"
+echo "  zones tagged '${tag}' (+${S[SUDO_DELTA]:-?}):"
+tagged_zones "$tag" "$delta"
 echo "  weekly budget:  ${used}/${max} used -> ${left} left before this"
-echo "  (sanity-check the rule's window against the time above before confirming)"
+echo "  (sanity-check the zones against the time above before confirming)"
 
 if [[ "$ASSUME_YES" != true ]]; then
   read -r -p "Request this extension? [y/N] " ans

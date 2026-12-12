@@ -228,16 +228,19 @@ tamper_guard() {
   fi
 }
 
-# Config guard: tamper settings in the REPO config that would (nearly) always
-# block uninstall/unlock need an explicit, typed confirmation before deploying.
+# Config guard: problems in the REPO config (zone lines that would be skipped,
+# tamper settings that would be ignored) need an explicit, typed confirmation
+# before deploying.
 config_guard() {
   local problems
   # shellcheck source=/dev/null
-  problems=$( source "$CONFIG_SRC"; _tamper_enabled || exit 0; _tamper_validate ) && return 0
+  problems=$( source "$CONFIG_SRC"; _zones_load; printf '%s\n' "${ZONE_PROBLEMS[@]}"
+              _tamper_enabled && _tamper_validate; true )
+  [[ -z "${problems//[[:space:]]/}" ]] && return 0
   local -a lines=()
   mapfile -t lines <<<"$problems"
-  _warn_banner "Tamper protection settings in $CONFIG_SRC look wrong" "${lines[@]}" "" \
-    "Deployed like this, tamper protection is treated as OFF at runtime (never a lockout)."
+  _warn_banner "Config problems in $CONFIG_SRC" "${lines[@]}" "" \
+    "Deployed like this, skipped zones are not enforced and invalid tamper settings count as OFF."
   if ! is_write_run; then return 0; fi
   _confirm_hostname || { err "not confirmed; nothing deployed."; exit 1; }
 }

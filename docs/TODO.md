@@ -120,16 +120,17 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
   never-finished intent of the removed `.zsh.d/job.zsh` stub; original ref
   <https://blog.garage-coding.com/2016/02/05/bash-fifo-jobqueue.html>, now dead).
   See the `# TODO implement a simple queue` marker in `read_loop()`.
-- [ ] [S] `bin/bedtime-extra` + `bin/bedtime-sudo-extra`: evaluate moving them
-  into `system-scripts/bedtime-shutdown/` so the project is self-contained (easy
-  to share or publish separately; today these two would be forgotten). They sit
-  in `bin/` only because they need no root, so `dotfiles-link` deploys them
-  sudo-free; they have no dotfiles dependencies. Move plan: `install.sh` deploys
-  them to `/usr/local/bin` (0755, on sudo's `secure_path` too), `uninstall.sh`
-  removes them, optionally add them to the lock list, update README (the two
-  `dotfiles-link` mentions). Deploy needs sudo outside `BSS_TAMPER_*`
-  (17:00-05:00); run `dotfiles-link` only after the deploy, or the `~/bin` links
-  vanish before the new copies exist.
+- [ ] [S] `bin/bedtime-extra`, `bin/bedtime-sudo-extra`, `bin/bedtime-status`:
+  evaluate moving them into `system-scripts/bedtime-shutdown/` so the project
+  is self-contained (easy to share or publish separately; today these would be
+  forgotten). They sit in `bin/` only because they need no root, so
+  `dotfiles-link` deploys them sudo-free; they have no dotfiles dependencies.
+  Move plan: `install.sh` deploys them to `/usr/local/bin` (0755, on sudo's
+  `secure_path` too), `uninstall.sh` removes them, optionally add them to the
+  lock list, update README (the `dotfiles-link` mentions). Deploy needs sudo
+  outside every zone (today 09:00-12:00 and 14:00-16:30); run `dotfiles-link`
+  only after the deploy, or the `~/bin` links vanish before the new copies
+  exist.
 - [ ] [L] bedtime-shutdown: raise the barrier against disabling it from the
   boot-time recovery / root-shell path (added 2026-11-25). In practice that is
   the remaining easy way out at night. Goal: in-window, that path should not
@@ -142,6 +143,22 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
     inconvenient on purpose, but reliable), decided before anything ships.
   - Ship opt-in and dry-runnable like the other self-defense features
     (`system-scripts/bedtime-shutdown/`).
+- [ ] [M] bedtime-shutdown: prominent, persistent countdown before a suspend
+  or shutdown (sway OSD or overlay) instead of a notification that is easy to
+  miss on the ultrawide screen or to forget under hyperfocus or exhaustion.
+  Also make critical notifications more prominent in general. Discuss the
+  design first (added 2026-12-12).
+- [ ] [M] bedtime-shutdown: waybar module next to the clock: next block start,
+  remaining session/day time. Details on click or hotkey (overlay, web UI, or a
+  foot terminal running `bedtime-status`).
+- [ ] [M] bedtime-shutdown: per-zone allowance, X free minutes inside a block
+  (Cold Turkey style). Not usable when going straight from free time into the
+  block, so it cannot extend a long stretch.
+- [ ] [S] bedtime-shutdown: a locked screen counts as a break for the usage
+  limits (real `/usr/bin/swaylock` running as the user; `/etc/pam.d/swaylock`
+  has no account stack, so pam_time never blocks the unlock).
+- IDEA: bedtime-shutdown: more extensive logging, usage stats and reports over
+  days and weeks.
 - [ ] `bin/tts-clean` optional extras, only if listening shows a need
   (`docs/setup/tts.md`, *What the cleaner says*)
   - [ ] [S] Site rules for URLs ("the German Wikipedia article Projekt Gutenberg")

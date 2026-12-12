@@ -5,8 +5,9 @@
 # shellcheck shell=bash
 #
 # Request a one-evening bedtime extension from the allowance: a FIXED
-# postponement of tonight's sleep + hard-shutdown by BSS_EXTEND_DELTA. Runs as
-# YOU (no sudo). Previews base->projected windows + remaining weekly budget and,
+# postponement of the start of every zone tagged BSS_EXTEND_TAG (default
+# "night") by BSS_EXTEND_DELTA. Runs as YOU (no sudo). Previews the postponed
+# zones + remaining weekly budget and,
 # on confirmation, drops a request marker the root bedtime tick applies within
 # ~1 min. Must be requested BEFORE the window opens (static postponement, once
 # per day, N per week - enforced root-side). See the module README.
@@ -21,9 +22,9 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [-y] [-s] [-h]
 
-Request a fixed-delta bedtime extension for tonight (postpones sleep + shutdown).
-Enforced root-side: only in the safe zone (before the window), once per day, a
-configurable number of times per week.
+Request a fixed-delta bedtime extension for tonight (postpones the start of the
+zones tagged for it). Enforced root-side: only before such a zone has begun,
+once per day, a configurable number of times per week.
 
   -y, --yes      Skip the confirmation prompt.
   -s, --status   Show the current allowance status and exit (no request).
@@ -52,7 +53,31 @@ else
   echo "You can still request; the service validates it on its next run." >&2
 fi
 
+# Minutes of a duration ("H:MM" or plain minutes); 0 on garbage.
+dur_min() {
+  if [[ "$1" =~ ^([0-9]+):([0-9]{1,2})$ ]]; then echo $(( 10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]} ))
+  elif [[ "$1" =~ ^[0-9]+$ ]]; then echo $(( 10#$1 ))
+  else echo 0; fi
+}
+
+# Print "  START-END LEVEL  ->  NEW_START-END" for every zone tagged TAG,
+# postponed by DELTA minutes (from the status ZONE_<n> lines).
+tagged_zones() {
+  local -r want_tag=$1
+  local -ri shift_min=$2
+  local -i n m
+  local base end level ztag src
+  for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
+    read -r base _ end level ztag src <<<"${S[ZONE_$n]:-}" || continue
+    [[ "$ztag" == "$want_tag" && "$src" == static ]] || continue
+    m=$(( ( 10#${base%%:*} * 60 + 10#${base##*:} + shift_min ) % 1440 ))
+    printf '  %s-%s %-8s -> %02d:%02d-%s\n' "$base" "$end" "$level" $(( m / 60 )) $(( m % 60 )) "$end"
+  done
+}
+
 declare now; now="$(date '+%H:%M:%S')"; declare -r now
+declare -r tag="${S[BEDTIME_TAG]:-night}"
+declare -i delta; delta=$(dur_min "${S[BEDTIME_DELTA]:-0}"); declare -r delta
 declare -ri max=${S[BEDTIME_WEEKLY_MAX]:-0}
 declare -ri used=${S[BEDTIME_WEEK_COUNT]:-0}
 declare -ri left=$(( max - used < 0 ? 0 : max - used ))
@@ -63,8 +88,8 @@ if [[ "$STATUS_ONLY" == true ]]; then
   echo "  active today:    ${S[BEDTIME_ACTIVE_TODAY]:-unknown}"
   echo "  delta:           ${S[BEDTIME_DELTA]:-?}"
   echo "  used this week:  ${used}/${max} (resets ${S[ALLOWANCE_RESET_DOW]:-?} ${S[ALLOWANCE_RESET_TIME]:-?})"
-  echo "  sleep start:     ${S[BEDTIME_BASE_SLEEP]:-n/a} -> ${S[BEDTIME_PROJECTED_SLEEP]:-n/a}"
-  echo "  shutdown start:  ${S[BEDTIME_BASE_SHUTDOWN]:-?} -> ${S[BEDTIME_PROJECTED_SHUTDOWN]:-?}"
+  echo "  zones tagged '${tag}' (configured -> with extension):"
+  tagged_zones "$tag" "$delta"
   exit 0
 fi
 
@@ -83,12 +108,11 @@ fi
 
 echo "Extend bedtime for tonight (+${S[BEDTIME_DELTA]:-?}):"
 echo "  now:             ${now}"
-[[ -n "${S[BEDTIME_BASE_SLEEP]:-}" ]] && \
-  echo "  sleep start:     ${S[BEDTIME_BASE_SLEEP]} -> ${S[BEDTIME_PROJECTED_SLEEP]:-?}"
-echo "  shutdown start:  ${S[BEDTIME_BASE_SHUTDOWN]:-?} -> ${S[BEDTIME_PROJECTED_SHUTDOWN]:-?}"
+echo "  zones tagged '${tag}':"
+tagged_zones "$tag" "$delta"
 echo "  weekly budget:   ${used}/${max} used -> ${left} left before this"
-echo "  NOTE: request BEFORE the window opens - the service rejects it once you are"
-echo "        already in the sleep/shutdown window (a static postponement, not a reprieve)."
+echo "  NOTE: request BEFORE such a zone begins - the service rejects it once one is"
+echo "        already active (a static postponement, not a reprieve)."
 
 if [[ "$ASSUME_YES" != true ]]; then
   read -r -p "Request this extension? [y/N] " ans
