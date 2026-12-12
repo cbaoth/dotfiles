@@ -647,7 +647,7 @@ _run_sleep_sequence() {
   if (( wake_limit > 0 && wakes >= wake_limit )); then
     _log_warn "Wake limit reached (${wakes} wakes within ${BSS_WAKE_LIMIT_MINUTES:-15} min): powering off."
     BSS_GRACE_PERIOD_USER=0
-    _run_shutdown_sequence
+    _run_shutdown_sequence "wake limit"
     return 0
   fi
 
@@ -658,12 +658,14 @@ _run_sleep_sequence() {
     grace=${BSS_SLEEP_REGRACE:-30}
   fi
 
-  local warning=""
+  local warning="" reason
+  reason="zone $(_format_time "$(_min_to_hhmm "${ZONE_START[idx]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[idx]}")")"
   case "${ZONE_SRC[idx]}" in
-    break) warning=" Session limit: break until $(_usage_until_text)." ;;
-    daily) warning=" Daily limit reached: blocked until $(_format_time "${BSS_DAY_RESET:-05:00}")." ;;
+    break) warning=" Session limit: break until $(_usage_until_text)." reason="session limit, break until $(_usage_until_text)" ;;
+    daily) warning=" Daily limit reached: blocked until $(_format_time "${BSS_DAY_RESET:-05:00}")." reason="daily limit" ;;
   esac
   (( wake_limit > 0 && wakes > 0 )) && warning+=" Wake ${wakes}/${wake_limit}: at ${wake_limit} the machine powers off."
+  _publish_action suspend "$grace" "$reason"
   _log "Notifying user. Sleep grace period: ${grace} seconds (wakes: ${wakes})"
   _notify_user "Going to sleep in ${grace} seconds (${BSS_SLEEP_MODE}). Save your work.${warning}"
 
@@ -685,13 +687,15 @@ _run_sleep_sequence() {
 }
 
 # Shutdown sequence: the original hard-shutdown ladder (graceful -> optional
-# mount cleanup -> forced poweroff). Unchanged behaviour.
+# mount cleanup -> forced poweroff). REASON is shown by bedtime-overlay.
 _run_shutdown_sequence() {
+  local -r reason="${1:-}"
   _exit_if_emergency_override
 
   _log "All safety checks passed. Proceeding with shutdown sequence."
 
   # 1. Notifications & User Grace Period
+  _publish_action shutdown "$BSS_GRACE_PERIOD_USER" "$reason"
   _log "Notifying user. Grace period: ${BSS_GRACE_PERIOD_USER} seconds"
   _notify_user "Shutting down in ${BSS_GRACE_PERIOD_USER} seconds. Save your work."
 
@@ -818,7 +822,7 @@ _usage_warn() {
   local next mins what reason w
   next=$(_usage_next_rise)
   [[ -n "$next" ]] || return 0
-  read -r mins what reason <<<"$next"
+  read -r _ mins what reason <<<"$next"
   for w in "${USAGE_WARN[@]}"; do
     if (( w == mins )); then
       _log "Warning: ${what} in ${mins} min (${reason})."
@@ -826,6 +830,13 @@ _usage_warn() {
       return 0
     fi
   done
+}
+
+# Publish a running grace period (WHAT, SECONDS, REASON) in the status file, so
+# bedtime-overlay counts down to the second while this process sleeps.
+_publish_action() {
+  STATUS_ACTION=$1 STATUS_ACTION_AT=$(( $(_now_epoch) + $2 )) STATUS_ACTION_REASON=$3
+  _write_status
 }
 
 # HH:MM the forced break ends.
@@ -866,7 +877,7 @@ main() {
   _usage_warn "$level"
 
   if (( level >= BSS_LVL_SHUTDOWN )); then
-    _run_shutdown_sequence
+    _run_shutdown_sequence "zone $(_format_time "$(_min_to_hhmm "${ZONE_START[idx]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[idx]}")")"
   elif (( level == BSS_LVL_SUSPEND )); then
     _run_sleep_sequence "$idx"
   else

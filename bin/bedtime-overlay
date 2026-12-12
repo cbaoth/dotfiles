@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+# -*- mode: python; indent-tabs-mode: nil; tab-width: 4 -*-
+# vim: ft=python:et:ts=4:sts=4:sw=4
+#
+# bedtime-overlay: countdown banner before bedtime-shutdown suspends or powers
+# off the machine.
+#
+# Reads the status the root bedtime tick publishes every minute
+# (/run/bedtime-shutdown/status): NEXT_* is the next suspend/shutdown within
+# the hour (a zone, the session limit or the daily limit), ACTION_* a running
+# grace period. Shows a banner at the top centre of every monitor:
+#
+#   from 10 min before   small: "Suspend in 9:12 · session limit"
+#   last minute + grace  large and red, with "Save your work."
+#
+# Takes no keyboard and no pointer input (clicks go through), so it never
+# blocks work; it only cannot be overlooked. Started by sway (exec_always
+# bedtime-overlay --replace). `bedtime-overlay --check` prints the banner text
+# once, without GTK.
+#
+# System Python on purpose (not uv): PyGObject and the layer-shell typelib
+# come from apt, see Requirements in --help.
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import signal
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+STATUS_FILE = Path(os.environ.get("BSS_STATUS_FILE", "/run/bedtime-shutdown/status"))
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+PID_FILE = RUNTIME_DIR / "bedtime-overlay.pid"
+
+SHOW_BEFORE_S = 600  # banner appears this long before the event
+URGENT_BEFORE_S = 60  # large and red from here on (and during any grace period)
+STALE_AFTER_S = 300  # status older than this: the tick is not running, show nothing
+GONE_AFTER_S = 5  # keep "now" on screen this long past the event
+TICK_MS = 1000
+
+# Colours match bin/sway-mode-osd and ~/.config/waybar/style.css.
+CSS = """
+window.bedtime-overlay { background: transparent; }
+.banner {
+    background-color: rgba(22, 24, 29, 0.92);
+    border: 2px solid #f1c40f;
+    border-radius: 8px;
+    color: #d8dee9;
+    font-family: "FiraCode Nerd Font", monospace;
+    font-size: 17px;
+    padding: 6px 20px;
+}
+.banner .main { font-weight: bold; }
+.banner .sub { font-size: 14px; color: #ffffff; }
+.banner.urgent {
+    background-color: rgba(192, 57, 43, 0.95);
+    border-color: #ffffff;
+    color: #ffffff;
+    font-size: 34px;
+    padding: 14px 36px;
+}
+.banner.urgent .sub { font-size: 20px; }
+"""
+
+
+@dataclass(frozen=True)
+class Countdown:
+    """The next suspend/shutdown the banner counts down to."""
+
+    what: str  # suspend | shutdown
+    at: int  # epoch seconds
+    reason: str
+    grace: bool  # a grace period is running (the tick has already decided)
+
+
+def read_status(path: Path = STATUS_FILE) -> dict[str, str]:
+    """Parse the key=value status file (never sourced); {} if unreadable."""
+    try:
+        text = path.read_text()
+    except OSError:
+        return {}
+    status: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key and not key.startswith("#"):
+            status[key] = value
+    return status
+
+
+def _int(value: str | None) -> int:
+    try:
+        return int(value or 0)
+    except ValueError:
+        return 0
+
+
+def countdown(status: dict[str, str], now: float) -> Countdown | None:
+    """Return what to count down to right now, or None to hide the banner."""
+    if now - _int(status.get("UPDATED")) > STALE_AFTER_S:
+        return None
+    action_at = _int(status.get("ACTION_AT"))
+    if status.get("ACTION") and action_at and now - action_at <= GONE_AFTER_S:
+        return Countdown(status["ACTION"], action_at, status.get("ACTION_REASON", ""), grace=True)
+    next_at = _int(status.get("NEXT_AT"))
+    if status.get("NEXT_LEVEL") and next_at and -GONE_AFTER_S <= next_at - now <= SHOW_BEFORE_S:
+        return Countdown(status["NEXT_LEVEL"], next_at, status.get("NEXT_REASON", ""), grace=False)
+    return None
+
+
+def banner(cd: Countdown, now: float) -> tuple[str, str, bool]:
+    """Return (main line, sub line, urgent) for a countdown."""
+    left = max(0, int(cd.at - now + 0.999))
+    what = cd.what.capitalize()
+    main = f"{what} in {left // 60}:{left % 60:02d}" if left else f"{what} now"
+    urgent = cd.grace or left <= URGENT_BEFORE_S
+    if urgent:
+        sub = "Save your work." + (f"  ({cd.reason})" if cd.reason else "")
+    else:
+        sub = cd.reason
+    return main, sub, urgent
+
+
+# {{{ daemon ------------------------------------------------------------------
+def take_pidfile(replace: bool) -> bool:
+    """Record this process as the daemon; stop a running one if replace is set."""
+    try:
+        old = int(PID_FILE.read_text().strip())
+        Path(f"/proc/{old}/cmdline").read_bytes().index(b"bedtime-overlay")
+    except (OSError, ValueError):
+        old = 0
+    if old and old != os.getpid():
+        if not replace:
+            return False
+        os.kill(old, signal.SIGTERM)
+        for _ in range(40):  # up to 2s for it to go away
+            if not Path(f"/proc/{old}").exists():
+                break
+            time.sleep(0.05)
+    PID_FILE.write_text(f"{os.getpid()}\n")
+    return True
+
+
+def run_daemon(replace: bool) -> int:
+    """Show the banner whenever the status asks for it, until killed."""
+    # gtk4-layer-shell must be loaded before libwayland-client, i.e. before Gtk.
+    ctypes.CDLL("libgtk4-layer-shell.so.0")
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk4LayerShell", "1.0")
+    import cairo
+    from gi.repository import Gdk, Gio, GLib, Gtk
+    from gi.repository import Gtk4LayerShell as LayerShell
+
+    if not take_pidfile(replace):
+        return 0
+
+    # NON_UNIQUE: a --replace instance must not just activate the old one.
+    app = Gtk.Application(application_id="de.cbaoth.BedtimeOverlay", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    panels: list[tuple[Gtk.Window, Gtk.Box, Gtk.Label, Gtk.Label]] = []
+    cache: dict[str, object] = {"mtime": None, "status": {}}
+
+    def passthrough(widget: Gtk.Widget) -> None:
+        # empty input region: clicks reach the window underneath
+        surface = widget.get_surface()
+        if surface is not None:
+            surface.set_input_region(cairo.Region())
+
+    def rebuild(display: Gdk.Display) -> None:
+        """One banner window per monitor (re-run when monitors change)."""
+        for win, *_ in panels:
+            win.destroy()
+        panels.clear()
+        monitors = display.get_monitors()
+        for i in range(monitors.get_n_items()):
+            win = Gtk.ApplicationWindow(application=app)
+            win.add_css_class("bedtime-overlay")
+            LayerShell.init_for_window(win)
+            LayerShell.set_namespace(win, "bedtime-overlay")
+            LayerShell.set_layer(win, LayerShell.Layer.OVERLAY)
+            LayerShell.set_keyboard_mode(win, LayerShell.KeyboardMode.NONE)
+            LayerShell.set_monitor(win, monitors.get_item(i))
+            LayerShell.set_anchor(win, LayerShell.Edge.TOP, True)
+            LayerShell.set_margin(win, LayerShell.Edge.TOP, 12)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            box.add_css_class("banner")
+            main = Gtk.Label()
+            main.add_css_class("main")
+            sub = Gtk.Label()
+            sub.add_css_class("sub")
+            box.append(main)
+            box.append(sub)
+            win.set_child(box)
+            win.connect("map", passthrough)
+            panels.append((win, box, main, sub))
+
+    def status() -> dict[str, str]:
+        try:
+            mtime = STATUS_FILE.stat().st_mtime
+        except OSError:
+            return {}
+        if mtime != cache["mtime"]:
+            cache["mtime"], cache["status"] = mtime, read_status()
+        return cache["status"]  # type: ignore[return-value]
+
+    def tick() -> bool:
+        now = time.time()
+        cd = countdown(status(), now)
+        for win, box, main, sub in panels:
+            if cd is None:
+                win.set_visible(False)
+                continue
+            text, subtext, urgent = banner(cd, now)
+            main.set_text(text)
+            sub.set_text(subtext)
+            sub.set_visible(bool(subtext))
+            if urgent:
+                box.add_css_class("urgent")
+            else:
+                box.remove_css_class("urgent")
+            win.set_visible(True)
+        return True
+
+    def activate(app: Gtk.Application) -> None:
+        provider = Gtk.CssProvider()
+        provider.load_from_string(CSS)
+        display = Gdk.Display.get_default()
+        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        rebuild(display)
+        display.get_monitors().connect("items-changed", lambda *_: rebuild(display))
+        app.hold()
+        tick()
+        GLib.timeout_add(TICK_MS, tick)
+
+    app.connect("activate", activate)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: app.quit() or False)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: app.quit() or False)
+    try:
+        return app.run([])
+    finally:
+        if PID_FILE.exists() and PID_FILE.read_text().strip() == str(os.getpid()):
+            PID_FILE.unlink()
+
+
+# }}} daemon ------------------------------------------------------------------
+
+
+def main() -> int:
+    """Parse the command line and dispatch."""
+    parser = argparse.ArgumentParser(
+        description="Countdown banner before bedtime-shutdown suspends or powers off.",
+        epilog="Requirements: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk4layershell-1.0",
+    )
+    parser.add_argument("-r", "--replace", action="store_true", help="stop a running overlay first")
+    parser.add_argument("-c", "--check", action="store_true", help="print the banner text once (no GTK) and exit")
+    args = parser.parse_args()
+
+    if args.check:
+        now = time.time()
+        cd = countdown(read_status(), now)
+        if cd is None:
+            print("(no banner)")
+        else:
+            text, sub, urgent = banner(cd, now)
+            print(f"{text}  |  {sub}" + ("  [urgent]" if urgent else ""))
+        return 0
+    try:
+        return run_daemon(args.replace)
+    except (OSError, ValueError) as e:
+        print(f"bedtime-overlay: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

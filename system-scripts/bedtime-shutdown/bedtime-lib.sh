@@ -555,14 +555,17 @@ _usage_zones() {
   return 0
 }
 
-# Echo "MINUTES LEVEL REASON..." for the soonest rise to suspend or higher within
-# the largest BSS_WARN_BEFORE value (configured zones, session end, daily cap),
-# or nothing. Minutes inside the failsafe window are skipped (not enforced).
+# Echo "EPOCH MINUTES LEVEL REASON..." for the soonest rise to suspend or higher
+# (configured zones, session end, daily cap) within HORIZON minutes (default:
+# the largest BSS_WARN_BEFORE value), or nothing. MINUTES is rounded up.
+# Minutes inside the failsafe window are skipped (not enforced).
 _usage_next_rise() {
   [[ "$USAGE_LOADED" == true ]] || _usage_load
   _zones_ensure
-  local -i horizon=0 w k m best=0 lvl=0 left
-  for w in "${USAGE_WARN[@]}"; do (( w > horizon )) && horizon=w; done
+  local -i horizon=${1:-0} w k m best=0 lvl=0 left at=0
+  if (( horizon == 0 )); then
+    for w in "${USAGE_WARN[@]}"; do (( w > horizon )) && horizon=w; done
+  fi
   (( horizon > 0 )) || return 0
   local -ri now_m=$(_now_min) now=$(_now_epoch)
   local reason=""
@@ -571,7 +574,7 @@ _usage_next_rise() {
     _in_window "$(_min_to_hhmm "$m")" "$BSS_FAILSAFE_START" "$BSS_FAILSAFE_END" && continue
     _zone_level_at "$m"
     if (( ZONE_LVL >= BSS_LVL_SUSPEND )); then
-      best=$k lvl=$ZONE_LVL
+      best=$k lvl=$ZONE_LVL at=$(( now - now % 60 + k * 60 ))
       reason="zone $(_format_time "$(_min_to_hhmm "${ZONE_START[ZONE_IDX]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[ZONE_IDX]}")")"
       [[ "${ZONE_SRC[ZONE_IDX]}" != static ]] && reason="${ZONE_SRC[ZONE_IDX]} limit"
       break
@@ -581,16 +584,43 @@ _usage_next_rise() {
     left=$(( ( USAGE_SESSION_MAX * 60 - USAGE_SESSION_USED + 59 ) / 60 ))
     if (( left > 0 && left <= horizon && ( best == 0 || left < best ) )); then
       best=$left lvl=$USAGE_SESSION_LVL reason="session limit, then a ${USAGE_SESSION_BREAK} min break"
+      at=$(( now + USAGE_SESSION_MAX * 60 - USAGE_SESSION_USED ))
     fi
   fi
   if (( USAGE_DAILY_MAX > 0 && USAGE_DAILY_LVL >= BSS_LVL_SUSPEND )) && [[ "$USAGE_DAY" == "$(_allowance_today)" ]]; then
     left=$(( ( USAGE_DAILY_MAX * 60 - USAGE_DAY_USED + 59 ) / 60 ))
     if (( left > 0 && left <= horizon && ( best == 0 || left < best ) )); then
       best=$left lvl=$USAGE_DAILY_LVL reason="daily limit, until $(_format_time "${BSS_DAY_RESET:-05:00}")"
+      at=$(( now + USAGE_DAILY_MAX * 60 - USAGE_DAY_USED ))
     fi
   fi
-  (( best > 0 )) && printf '%d %s %s\n' "$best" "$(_level_name "$lvl")" "$reason"
+  (( best > 0 )) && printf '%d %d %s %s\n' "$at" "$best" "$(_level_name "$lvl")" "$reason"
   return 0
+}
+
+# A running grace period, set by the sleep/shutdown sequence before it waits
+# (ACTION_* in the status), so the overlay can count down to the second.
+declare STATUS_ACTION="" STATUS_ACTION_REASON=""
+declare -i STATUS_ACTION_AT=0
+
+# Status keys for bedtime-overlay and bedtime-status: NEXT_* = the next rise to
+# suspend or higher within the hour (none while already there), ACTION_* = a
+# running grace period.
+_status_next_lines() {
+  local next="" at what reason
+  _zone_level_now
+  if (( ZONE_LVL < BSS_LVL_SUSPEND )); then next=$(_usage_next_rise 60); fi
+  if [[ -n "$next" ]]; then
+    read -r at _ what reason <<<"$next"
+    printf 'NEXT_AT=%s\nNEXT_LEVEL=%s\nNEXT_REASON=%s\n' "$at" "$what" "$reason"
+  else
+    printf 'NEXT_AT=\nNEXT_LEVEL=\nNEXT_REASON=\n'
+  fi
+  if [[ -n "$STATUS_ACTION" ]]; then
+    printf 'ACTION=%s\nACTION_AT=%d\nACTION_REASON=%s\n' "$STATUS_ACTION" "$STATUS_ACTION_AT" "$STATUS_ACTION_REASON"
+  else
+    printf 'ACTION=\nACTION_AT=\nACTION_REASON=\n'
+  fi
 }
 
 # Status keys for bedtime-status (minutes).
@@ -759,6 +789,7 @@ _write_status() {
     echo "BEDTIME_WEEK_COUNT=${BEDTIME_WEEK_COUNT:-0}"
     echo "BEDTIME_ACTIVE_TODAY=$([[ -n "${BEDTIME_LAST_DAY:-}" && "${BEDTIME_LAST_DAY:-}" == "${ALLOWANCE_TODAY:-}" ]] && echo true || echo false)"
     _usage_status_lines
+    _status_next_lines
   } > "$tmp"
   install -m 0644 "$tmp" "$f" 2>/dev/null || mv "$tmp" "$f"
   rm -f "$tmp" 2>/dev/null || true

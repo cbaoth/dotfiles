@@ -127,6 +127,24 @@ BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything suspends
 - The counter keeps running in the failsafe window; only enforcement is lifted.
   State: `/var/lib/bedtime-shutdown/usage.state` (root only).
 
+## Countdown overlay (`bedtime-overlay`)
+
+A notification in a corner is easy to miss on a wide screen, or to forget
+under hyperfocus. `bin/bedtime-overlay` (user daemon, deployed by
+`dotfiles-link`, started by sway with `exec_always bedtime-overlay --replace`)
+shows a banner at the top centre of every monitor:
+
+- from 10 minutes before a suspend or shutdown (zone, session limit or daily
+  limit): small, e.g. `Suspend in 9:12` with the reason;
+- in the last minute and during the grace period: large and red, with
+  "Save your work.", counting down to the second.
+
+It takes no keyboard or pointer input, so it never blocks work. It reads the
+status file: `NEXT_*` (next suspend/shutdown within the hour) is written every
+tick, `ACTION_*` when a grace period starts. `bedtime-overlay --check` prints
+the current banner text. Needs `python3-gi python3-gi-cairo
+gir1.2-gtk4layershell-1.0` (system Python, not uv).
+
 # 🛠️ Installation & Setup
 
 Since this script handles system power, we need to set it up with root permissions and a systemd timer.

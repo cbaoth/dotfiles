@@ -24,6 +24,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -447,17 +448,33 @@ def test_nosudo_before_limit_is_stable(bt: Bedtime) -> None:
 
 
 @pytest.mark.parametrize(
-    ("hhmm", "session_min", "expected"),
+    ("hhmm", "session_min", "at", "expected"),
     [
-        ("11:50", 0, "10 suspend zone 12:00-14:00"),
-        ("11:57", 0, "3 suspend zone 12:00-14:00"),
-        ("14:30", 110, "10 suspend session limit, then a 30 min break"),
-        ("16:25", 110, "5 suspend zone 16:30-18:30"),  # the earlier one wins
+        ("11:50", 0, "12:00", "10 suspend zone 12:00-14:00"),
+        ("11:57", 0, "12:00", "3 suspend zone 12:00-14:00"),
+        ("14:30", 110, "14:40", "10 suspend session limit, then a 30 min break"),
+        ("16:25", 110, "16:30", "5 suspend zone 16:30-18:30"),  # the earlier one wins
     ],
 )
-def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, expected: str) -> None:
+def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, at: str, expected: str) -> None:
     set_usage(bt, epoch(hhmm), session_min=session_min, day_min=0)
-    assert bt.lib("_allowance_load; _zones_load; _usage_next_rise", epoch(hhmm), "a:0").strip() == expected
+    out = bt.lib("_allowance_load; _zones_load; _usage_next_rise", epoch(hhmm), "a:0").strip()
+    assert out == f"{epoch(at)} {expected}"
+
+
+def test_status_publishes_next_and_action(bt: Bedtime) -> None:
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("11:20"))
+    status = (bt.tmp / "status").read_text()
+    assert f"NEXT_AT={epoch('12:00')}\nNEXT_LEVEL=suspend\nNEXT_REASON=zone 12:00-14:00\n" in status
+    assert "ACTION=\nACTION_AT=\n" in status
+    bt.lib(
+        "_allowance_load; _zones_load; STATUS_ACTION=suspend "
+        'STATUS_ACTION_AT=123 STATUS_ACTION_REASON="zone 12:00-14:00"; _write_status',
+        epoch("12:00"),
+    )
+    status = (bt.tmp / "status").read_text()
+    assert "NEXT_AT=\n" in status  # already inside a suspend zone
+    assert "ACTION=suspend\nACTION_AT=123\nACTION_REASON=zone 12:00-14:00\n" in status
 
 
 def test_tick_warns_before_suspend(bt: Bedtime) -> None:
@@ -525,6 +542,65 @@ def test_status_rejects_old_format(bt: Bedtime) -> None:
 
 
 # }}} - bedtime-status -------------------------------------------------------
+
+
+# {{{ - bedtime-overlay ------------------------------------------------------
+def load_overlay() -> ModuleType:
+    import importlib.machinery
+    import importlib.util
+
+    path = Path(__file__).resolve().parent.parent / "bin" / "bedtime-overlay"
+    loader = importlib.machinery.SourceFileLoader("bedtime_overlay", str(path))
+    spec = importlib.util.spec_from_loader("bedtime_overlay", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["bedtime_overlay"] = module  # dataclasses look it up
+    loader.exec_module(module)
+    return module
+
+
+OVERLAY = load_overlay()
+NOW = 1_800_000_000
+
+
+def ov_status(**values: object) -> dict[str, str]:
+    base = {"UPDATED": str(NOW - 30)}
+    base.update({k: str(v) for k, v in values.items()})
+    return base
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (ov_status(NEXT_AT=NOW + 601, NEXT_LEVEL="suspend"), None),  # too early
+        (
+            ov_status(NEXT_AT=NOW + 552, NEXT_LEVEL="suspend", NEXT_REASON="session limit"),
+            ("Suspend in 9:12", "session limit", False),
+        ),
+        (ov_status(NEXT_AT=NOW + 60, NEXT_LEVEL="shutdown"), ("Shutdown in 1:00", "Save your work.", True)),
+        (
+            ov_status(ACTION="suspend", ACTION_AT=NOW + 150, ACTION_REASON="zone 12:00-14:00"),
+            ("Suspend in 2:30", "Save your work.  (zone 12:00-14:00)", True),
+        ),  # grace: urgent at once
+        (ov_status(ACTION="suspend", ACTION_AT=NOW - 3), ("Suspend now", "Save your work.", True)),
+        (ov_status(ACTION="suspend", ACTION_AT=NOW - 60), None),  # resumed, old grace
+        ({"UPDATED": str(NOW - 400), "NEXT_AT": str(NOW + 60), "NEXT_LEVEL": "suspend"}, None),  # stale
+        ({}, None),
+    ],
+)
+def test_overlay_banner(status: dict[str, str], expected: tuple[str, str, bool] | None) -> None:
+    cd = OVERLAY.countdown(status, NOW)
+    assert (None if cd is None else OVERLAY.banner(cd, NOW)) == expected
+
+
+def test_overlay_reads_status_file(bt: Bedtime) -> None:
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("11:55"))
+    cd = OVERLAY.countdown(OVERLAY.read_status(bt.tmp / "status"), epoch("11:55"))
+    assert cd is not None
+    assert OVERLAY.banner(cd, epoch("11:55")) == ("Suspend in 5:00", "zone 12:00-14:00", False)
+
+
+# }}} - bedtime-overlay ------------------------------------------------------
 
 
 if __name__ == "__main__":

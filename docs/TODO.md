@@ -143,11 +143,11 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
     inconvenient on purpose, but reliable), decided before anything ships.
   - Ship opt-in and dry-runnable like the other self-defense features
     (`system-scripts/bedtime-shutdown/`).
-- [ ] [M] bedtime-shutdown: prominent, persistent countdown before a suspend
-  or shutdown (sway OSD or overlay) instead of a notification that is easy to
-  miss on the ultrawide screen or to forget under hyperfocus or exhaustion.
-  Also make critical notifications more prominent in general. Discuss the
-  design first (added 2026-12-12).
+- [x] [M] bedtime-shutdown: prominent, persistent countdown before a suspend
+  or shutdown: `bin/bedtime-overlay` (layer-shell banner, all monitors, from
+  10 min; done 2026-12-12).
+- [ ] [S] Make critical notifications more prominent in general (swaync pops
+  them up top right, far from the centre of the ultrawide screen).
 - [ ] [M] bedtime-shutdown: waybar module next to the clock: next block start,
   remaining session/day time. Details on click or hotkey (overlay, web UI, or a
   foot terminal running `bedtime-status`).
