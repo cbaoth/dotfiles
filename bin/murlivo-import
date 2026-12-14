@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# murlivo-import: Import Murlivo voice-note transcripts into the notes inbox.
+
+# set options
+# -e omitted intentionally: one unreadable or failing note must not stop the
+# rest of the batch; every failure is counted and decides the exit code.
+set -o pipefail
+set -o nounset
+(( ${DEBUG_LVL:-0} >= 2 )) && set -o xtrace
+
+export LC_COLLATE=C
+
+# {{{ = CONSTANTS =============================================================
+
+SCRIPT_DIR="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]:-$0}")")"
+declare -r SCRIPT_DIR
+
+# Where FolderSync uploads the Murlivo folder: <dir>/YYYY-MM-DD/HHMMSS <title>.md
+declare -r SRC_DIR_DEFAULT="${MURLIVO_DIR:-${HOME}/Murlivo}"
+declare -r DEST_DIR_DEFAULT="${QN_DIR:-${NOTES_DIR:-${HOME}/notes}/inbox}"
+# Own daily file (YYYY-MM-DD-mobile.md): the desktop writes YYYY-MM-DD.md from
+# another host, and two hosts appending to one file is a git conflict.
+declare -r SUFFIX="${MURLIVO_SUFFIX:-mobile}"
+# Where the audio file can be found, for the reference line in each note. The
+# audio itself never goes into git (large, unfiltered personal recordings).
+# Unset: the reference is only DATE/FILE.ogg, since the audio is synced to a
+# separate place, not next to the transcripts.
+declare -r AUDIO_BASE_DEFAULT="${MURLIVO_AUDIO_BASE:-}"
+
+# Imported note ids, one per line. The drop folder is left untouched: it is
+# the raw archive, and a later edit in the app may upload a file again.
+declare -r STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/murlivo-import"
+declare -r STATE_FILE="${STATE_DIR}/imported"
+declare -r LOCK_FILE="${STATE_DIR}/lock"
+
+# Files changed more recently than this may still be uploading.
+declare -ri MIN_AGE="${MURLIVO_MIN_AGE:-30}"
+
+# }}} = CONSTANTS =============================================================
+
+# {{{ = ARGUMENTS =============================================================
+
+declare src_dir="${SRC_DIR_DEFAULT}"
+declare dest_dir="${DEST_DIR_DEFAULT}"
+declare audio_base="${AUDIO_BASE_DEFAULT}"
+declare -i dry_run=0
+declare -i quiet=0
+declare -i mark_only=0
+
+# Resolved in main(): the quicknote next to this script, else the one on PATH.
+declare QUICKNOTE=''
+# The note being imported, set by parse_note().
+declare n_id='' n_created='' n_source='' n_lang='' n_duration='' n_audio='' n_text=''
+
+# }}} = ARGUMENTS =============================================================
+
+# {{{ = FUNCTIONS =============================================================
+
+usage() {
+  cat <<EOF
+Usage: murlivo-import [OPTIONS]
+
+Append every new Murlivo transcript in SRC (recursively, *.md) to the notes
+inbox as a quicknote section dated by the recording's 'created' time, in
+DEST/YYYY-MM-DD-${SUFFIX}.md. Each note ends with a line naming its source
+and the audio file. Imported note ids are recorded in
+${STATE_FILE}; SRC is never modified, and a
+note edited in the app after its import is not imported again.
+
+Options:
+  -s, --src DIR         Murlivo drop folder (default: \$MURLIVO_DIR or ~/Murlivo)
+  -d, --dest DIR        inbox directory (default: \$QN_DIR or ~/notes/inbox)
+  -a, --audio-base REF  prefix for audio references, e.g. saito:/srv/audio/Murlivo
+                        (default: \$MURLIVO_AUDIO_BASE; unset: DATE/FILE.ogg only)
+  -m, --mark-imported   record all current notes as imported, write nothing
+                        (to skip test recordings before the first real run)
+  -n, --dry-run         print what would be imported; change nothing
+  -q, --quiet           only print errors and warnings
+  -h, --help            this help
+
+Exit status: 0 when every note was imported or skipped, 1 when at least one
+failed (it is retried on the next run).
+EOF
+}
+
+p_msg()  { (( quiet )) || printf '%s\n' "$*"; }
+p_err()  { printf 'ERROR: %s\n' "$*" >&2; }
+p_warn() { printf 'WARNING: %s\n' "$*" >&2; }
+p_dbg()  { (( ${DEBUG_LVL:-0} >= 1 )) && printf 'DEBUG: %s\n' "$*" >&2; return 0; }
+
+parse_args() {
+  while (( $# > 0 )); do
+    case "$1" in
+      -s|--src)           src_dir="${2:?--src needs a value}"; shift 2 ;;
+      -d|--dest)          dest_dir="${2:?--dest needs a value}"; shift 2 ;;
+      -a|--audio-base)    audio_base="${2:?--audio-base needs a value}"; shift 2 ;;
+      -m|--mark-imported) mark_only=1; shift ;;
+      -n|--dry-run)       dry_run=1; shift ;;
+      -q|--quiet)         quiet=1; shift ;;
+      -h|--help)          usage; exit 0 ;;
+      *)
+        p_err "unknown option: $1"
+        usage >&2
+        exit 1
+        ;;
+    esac
+  done
+  src_dir="${src_dir%/}"
+  audio_base="${audio_base%/}"
+}
+
+is_blank() { [[ -z "${1//[[:space:]]/}" ]]; }
+
+# {{{ - Parsing ---------------------------------------------------------------
+
+# Parse Murlivo note "$1" into the n_* globals. A file without a closed
+# frontmatter is taken whole as the transcript, so nothing is ever dropped.
+parse_note() {
+  local -r file="$1"
+  local line key val
+  local -i state=0 heading_seen=0   # 0: start, 1: frontmatter, 2: body
+  local -a fm_lines=()
+
+  n_id='' n_created='' n_source='' n_lang='' n_duration='' n_audio='' n_text=''
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    case "${state}" in
+      0)
+        if [[ "${line}" == '---' ]]; then state=1; continue; fi
+        state=2
+        ;;
+      1)
+        if [[ "${line}" == '---' ]]; then state=2; continue; fi
+        fm_lines+=("${line}")
+        continue
+        ;;
+    esac
+    # body: drop the generated title heading and the audio link line
+    if (( ! heading_seen )) && [[ "${line}" == '# '* ]]; then heading_seen=1; continue; fi
+    [[ "${line}" =~ ^\[Audio\]\(.*\)$ ]] && continue
+    n_text+="${line}"$'\n'
+  done < "${file}"
+
+  if (( state == 1 )); then
+    p_warn "unclosed frontmatter, importing the whole file: ${file}"
+    n_text="$(< "${file}")"
+    return 0
+  fi
+  for line in "${fm_lines[@]}"; do
+    [[ "${line}" =~ ^([A-Za-z_]+):[[:space:]]*(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+    [[ "${val}" =~ ^\"(.*)\"$ ]] && val="${BASH_REMATCH[1]}"
+    case "${key}" in
+      id)       n_id="${val}" ;;
+      created)  n_created="${val}" ;;
+      source)   n_source="${val}" ;;
+      language) n_lang="${val}" ;;
+      duration) n_duration="${val}" ;;
+      audio)    n_audio="${val}" ;;
+    esac
+  done
+}
+
+# The note's time as a 'date -d' string: 'created' when it is a sane ISO time,
+# else the file's mtime.
+note_time() {
+  local -r file="$1"
+  if [[ "${n_created}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?([+-][0-9]{2}:?[0-9]{2}|Z)?$ ]] \
+     && date -d "${n_created}" +%s > /dev/null 2>&1; then
+    printf '%s' "${n_created}"
+  else
+    [[ -n "${n_created}" ]] && p_warn "invalid created '${n_created}', using file time: ${file}"
+    printf '@%s' "$(stat -c %Y -- "${file}")"
+  fi
+}
+
+# Body of the inbox section: transcript, blank line, one metadata line.
+format_entry() {
+  local -r rel_dir="$1"
+  local text meta source
+  text="${n_text%"${n_text##*[![:space:]]}"}"
+  is_blank "${text}" && text='(no transcript)'
+  source="${n_source//[^A-Za-z0-9_-]/}"
+  meta="source: murlivo/${source:-unknown}"
+  [[ -n "${n_lang}" ]] && meta+=" · ${n_lang}"
+  [[ -n "${n_duration}" ]] && meta+=" · ${n_duration}"
+  [[ -n "${n_audio}" ]] && meta+=" · audio: \`${audio_base:+${audio_base}/}${rel_dir:+${rel_dir}/}${n_audio}\`"
+  printf '%s\n\n%s\n' "${text}" "${meta}"
+}
+
+# }}} - Parsing ---------------------------------------------------------------
+
+# {{{ - Import ----------------------------------------------------------------
+
+declare -A imported=()
+
+load_state() {
+  local id
+  [[ -f "${STATE_FILE}" ]] || return 0
+  while IFS= read -r id; do
+    [[ -n "${id}" ]] && imported["${id}"]=1
+  done < "${STATE_FILE}"
+}
+
+mark_imported() {
+  local -r key="$1"
+  printf '%s\n' "${key}" >> "${STATE_FILE}" || { p_err "cannot write ${STATE_FILE}"; return 1; }
+  imported["${key}"]=1
+}
+
+# Import one note. Returns 0 when imported or skipped, 1 on failure.
+import_one() {
+  local -r file="$1"
+  local rel rel_dir key when
+  local -i age
+  rel="${file#"${src_dir}"/}"
+  rel_dir="$(dirname -- "${rel}")"; [[ "${rel_dir}" == . ]] && rel_dir=''
+
+  age=$(( $(date +%s) - $(stat -c %Y -- "${file}") ))
+  if (( age < MIN_AGE )); then
+    p_dbg "too recent (${age}s), next run: ${rel}"
+    return 0
+  fi
+
+  parse_note "${file}" || return 1
+  key="${n_id:-path:${rel}}"
+  [[ -n "${imported[${key}]:-}" ]] && return 0
+
+  if (( mark_only )); then
+    (( dry_run )) && { p_msg "would mark as imported: ${rel}"; return 0; }
+    mark_imported "${key}" || return 1
+    p_msg "marked as imported: ${rel}"
+    return 0
+  fi
+
+  when="$(note_time "${file}")"
+  if (( dry_run )); then
+    p_msg "--- ${rel}"
+    format_entry "${rel_dir}" | "${QUICKNOTE}" -n -d "${dest_dir}" -s "${SUFFIX}" -a "${when}" --stdin
+    return 0
+  fi
+  if ! format_entry "${rel_dir}" | "${QUICKNOTE}" -q -d "${dest_dir}" -s "${SUFFIX}" -a "${when}" --stdin; then
+    p_err "quicknote failed for ${rel}"
+    return 1
+  fi
+  mark_imported "${key}" || return 1
+  p_msg "imported: ${rel}"
+}
+
+# }}} - Import ----------------------------------------------------------------
+
+# }}} = FUNCTIONS =============================================================
+
+# {{{ = MAIN ==================================================================
+
+main() {
+  local file
+  local -i fd failed=0 count=0
+
+  parse_args "$@"
+
+  QUICKNOTE="${SCRIPT_DIR}/quicknote"
+  [[ -x "${QUICKNOTE}" ]] || QUICKNOTE="$(command -v quicknote)" \
+    || { p_err 'quicknote not found'; exit 1; }
+  readonly QUICKNOTE
+
+  if [[ ! -d "${src_dir}" ]]; then
+    p_dbg "no drop folder yet: ${src_dir}"
+    exit 0
+  fi
+  mkdir -p "${STATE_DIR}" || { p_err "cannot create ${STATE_DIR}"; exit 1; }
+  exec {fd}> "${LOCK_FILE}" || { p_err "cannot open ${LOCK_FILE}"; exit 1; }
+  if ! flock -n "${fd}"; then
+    p_msg 'another import is running, skipped'
+    exit 0
+  fi
+
+  load_state
+  while IFS= read -r -d '' file; do
+    count+=1
+    import_one "${file}" || failed+=1
+  done < <(find "${src_dir}" -type f -name '*.md' -print0 | sort -z)
+
+  p_dbg "${count} note file(s) checked, ${failed} failed"
+  if (( failed > 0 )); then
+    p_err "${failed} note(s) not imported; retried on the next run"
+    exit 1
+  fi
+}
+
+main "$@"
+
+# }}} = MAIN ==================================================================

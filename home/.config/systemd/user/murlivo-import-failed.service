@@ -1,0 +1,11 @@
+[Unit]
+Description=Alert (ntfy) that murlivo-import could not import voice notes
+Documentation=file:%h/dotfiles/bin/murlivo-import
+# Started via OnFailure= in murlivo-import.service; no timer, no [Install].
+
+[Service]
+Type=oneshot
+# Throttled by title: a failure on every 2-minute run pushes at most once an hour.
+ExecStart=%h/bin/ntfy-send --priority high --tags microphone,warning --throttle 3600 \
+  "murlivo-import FAILED" \
+  "Voice notes are not reaching ~/notes/inbox. Inspect: journalctl --user -u murlivo-import -n 40"

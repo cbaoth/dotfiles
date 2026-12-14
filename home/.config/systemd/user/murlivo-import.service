@@ -1,0 +1,14 @@
+[Unit]
+Description=Import Murlivo voice-note transcripts into ~/notes/inbox
+Documentation=file:%h/dotfiles/bin/murlivo-import
+# Only enabled on the host FolderSync uploads to (saito). The imported notes
+# reach git through notes-sync.timer on the same host; no push happens here.
+OnFailure=murlivo-import-failed.service
+
+[Service]
+Type=oneshot
+# Optional per-host overrides (MURLIVO_DIR, MURLIVO_AUDIO_BASE, QN_DIR), e.g.
+#   MURLIVO_AUDIO_BASE=saito:/srv/<share>/Murlivo-audio
+EnvironmentFile=-%h/.config/murlivo-import/env
+ExecStart=%h/bin/murlivo-import --quiet
+TimeoutStartSec=120

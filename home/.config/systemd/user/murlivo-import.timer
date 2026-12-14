@@ -1,0 +1,15 @@
+[Unit]
+Description=Import Murlivo voice notes every 2 minutes
+Documentation=file:%h/dotfiles/bin/murlivo-import
+
+[Timer]
+# A timer, not a path unit: PathChanged= does not watch subdirectories, and
+# Murlivo creates one per day. notes-sync pushes every 5 minutes anyway, so a
+# shorter interval would not make a note reach the repo remote any sooner.
+OnStartupSec=1min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
