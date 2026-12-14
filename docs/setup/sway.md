@@ -3,7 +3,7 @@ title: Sway setup
 hosts: [motoko, puppet]
 status: resolved
 tags: [sway, wayland, waybar, keepassxc, nvidia, tray, config, keyboard, modes, osd]
-updated: 2026-12-10
+updated: 2026-12-14
 automated_by: setup/modules/00-apt-base.sh
 ---
 
@@ -156,15 +156,50 @@ systemctl --user restart gnome-keyring-daemon
 
 ## Keyring unlock
 
-`pam_gnome_keyring.so` auto-unlock never applies here:
+No PAM auto-unlock: `/etc/pam.d/login` (the TTY login that `sway-start` runs
+from) has no `pam_gnome_keyring.so` lines, on purpose and on every host. Only
+the stock `password optional pam_gnome_keyring.so` in `common-password` is
+left; it only matters when changing the password with `passwd`.
 
-- **GDM auto-login** skips the password prompt entirely, so PAM has no password to match against the keyring password.
+The keyring password is the same as the account password, so PAM *could*
+unlock it on a password login. It is still left out:
 
-- **U2F / YubiKey login** (sudo, screen lock, etc.) similarly provides no passphrase for gnome-keyring to consume.
+- **U2F / YubiKey login:** `pam_u2f` is `sufficient` in `common-auth`, so a
+  login by key touch hands PAM no password to unlock anything with.
+- **Wrong collection on motoko:** `pam_gnome_keyring` only unlocks the
+  `login` collection, but motoko keeps its secrets in `Default_keyring`
+  (puppet still has them in `login.keyring`).
+- **One unlock path:** the gnome-keyring dialog right after `sway-start`, the
+  same on every host and every login method.
 
-The `Default_keyring` (user-set password) is used. The first app that needs secrets triggers a gnome-keyring unlock dialog; the user enters the password once and it stays unlocked for the session. This applies identically in GNOME and Sway sessions.
+The dialog comes at session start on purpose:
+`exec sway-run-after-waybar ~/bin/unlock-secrets --keyring-only` in
+`90-launch-apps.conf` (since 2026-12-14; before, the first app that needed a
+secret raised it, usually VS Code, which left it unclear whether the keyring
+was still locked). It prompts for each locked collection that holds user
+secrets: `Default_keyring` on motoko, `login` on puppet. Enter the password
+once and the keyring stays unlocked for the whole session: screen lock and
+suspend do not lock it again (`lock-secrets --keep-keyring` in `90-launch-apps.conf`,
+decided 2026-10-23), swaylock's PAM check is the protection. So after that one
+prompt, an app error is never a locked keyring.
 
-There is no `login.keyring` by design. If a spurious one appears (can happen if gnome-keyring-daemon is restarted while a session is live and PAM is not involved), remove it:
+Tried on puppet 2026-12-13 (the three `pam_gnome_keyring` lines in
+`/etc/pam.d/login`, staged 2026-11-07) and reverted the same day to match
+motoko; no reason had been recorded for it.
+
+`login.keyring` differs per host. **Check before deleting it:**
+
+- **motoko:** the secrets moved to `Default_keyring` in 2026-05; `login.keyring`
+  holds only a gnome-keyring internal marker (`gkr:compat:*`), which
+  `unlock-secrets` skips. Harmless; leave it
+  ([secret-stores-locked-after-resume.md](../troubleshooting/secret-stores-locked-after-resume.md)).
+- **puppet:** `login.keyring` *is* the keyring with all secrets (there is no
+  `Default_keyring`). Never delete it.
+
+A spurious, empty `login.keyring` can appear when gnome-keyring-daemon is
+restarted while a session is live. Only if `ls -l ~/.local/share/keyrings/`
+shows it next to a real `Default_keyring` and Seahorse lists no items in it,
+remove it:
 
 ``` bash
 systemctl --user stop gnome-keyring-daemon gnome-keyring-daemon.socket
