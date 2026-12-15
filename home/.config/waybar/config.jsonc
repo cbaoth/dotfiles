@@ -27,6 +27,7 @@
         "power-profiles-daemon",
         "custom/sway-awake",
         "custom/kbd-layout",
+        "custom/audio-filters",
         "custom/volume",
         "custom/mic",
         "tray",
@@ -151,6 +152,21 @@
         "format-disconnected": "󰌙  disconnected",
         /* "format-alt": "{ifname}: {ipaddr}/{cidr}", */ /* toggle on click */
         "tooltip-format": "{ifname}: {ipaddr}/{cidr}\nGateway: {gwaddr}"
+    },
+
+    // Easy Effects audio filters (bin/audio-filters): blue = filters on, dim =
+    // off or not running. Click shows/hides the window, right-click switches
+    // the filters (as Mod+F11). Polled, since a change made in the window
+    // sends no signal.
+    "custom/audio-filters": {
+        "exec": "audio-filters waybar",
+        "return-type": "json",
+        "interval": 5,
+        "signal": 10,
+        "format": "{}",
+        "tooltip": true,
+        "on-click": "audio-filters window",
+        "on-click-right": "audio-filters toggle"
     },
 
     // Default output and input (bin/audio-status streams the JSON, event

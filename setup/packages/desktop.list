@@ -98,6 +98,11 @@ network-manager-gnome
 policykit-1-gnome
 pulseaudio-utils
 pavucontrol
+# Easy Effects: audio filters (compressor, limiter, EQ) for PipeWire, toggled
+# by bin/audio-filters (Mod+F11); docs/setup/easyeffects.md. The LSP plugins
+# are only a Recommends, but without them compressor, limiter and EQ do nothing.
+easyeffects
+lsp-plugins-lv2
 blueman
 fonts-font-awesome
 xdg-desktop-portal-wlr

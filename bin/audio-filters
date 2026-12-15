@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Front end for the Easy Effects audio filters: switch them on/off (global
+# bypass), show/hide the window, report the state to waybar.
+# Bound to Mod+F11 (sway) and the waybar custom/audio-filters module.
+# See docs/setup/easyeffects.md and `audio-filters --help`.
+
+set -euo pipefail
+
+declare -r DEFAULT_PRESET="leveler"
+declare -r APP_ID="com.github.wwmm.easyeffects"
+declare -r EE_DB="${XDG_CONFIG_HOME:-${HOME}/.config}/easyeffects/db/easyeffectsrc"
+
+# waybar custom module signal (SIGRTMIN+N); must match "signal" in the waybar
+# config (home/.config/waybar/config.jsonc).
+declare -ri WAYBAR_SIGNAL=10
+
+# Bypass states as the socket reports them: bypassed / filters applied
+declare -r BYPASSED=1 APPLIED=2
+
+usage() {
+  cat <<EOF
+Usage: audio-filters COMMAND
+
+Control the Easy Effects audio filters.
+
+Commands:
+  toggle    Switch the filters on/off (global bypass). Starts Easy Effects in
+            the background if needed, with the filters on; if no filters were
+            ever set up, that start also loads the preset '${DEFAULT_PRESET}'.
+  window    Show or hide the Easy Effects window (starts it if needed).
+  waybar    Print the state as waybar JSON. Classes: on, off, stopped.
+EOF
+}
+
+# {{{ = HELPERS ==============================================================
+# The OSD is feedback only; a missing swayosd-server must not fail the toggle.
+osd() {
+  swayosd-client --custom-icon "$1" --custom-message "$2" || true
+}
+
+signal_waybar() {
+  pkill "-RTMIN+${WAYBAR_SIGNAL}" waybar 2>/dev/null || true
+}
+
+is_running() {
+  pgrep -u "${UID}" -x easyeffects >/dev/null
+}
+
+# The CLI talks to the running instance; without one it would become the
+# instance itself, so never call ee() unless is_running succeeds. Its --bypass
+# and --load-preset also close an open window (8.2.8): use ee_socket for
+# anything that can run while the window is open.
+ee() {
+  timeout 3 easyeffects "$@" 2>/dev/null
+}
+
+# Send one command to the running instance, print its answer (if any). Also much
+# cheaper than the CLI (1 ms, not 200 ms), which matters for waybar's polling.
+ee_socket() {
+  local -r sock="${XDG_RUNTIME_DIR:-/run/user/${UID}}/EasyEffectsServer"
+  socat -t1 - "UNIX-CONNECT:${sock}" <<< "$1" 2>/dev/null
+}
+
+bypass_state() {
+  ee_socket get_global_bypass || true
+}
+
+# Service mode: closing the window keeps the filters running.
+start_service() {
+  setsid -f easyeffects --service-mode --hide-window >/dev/null 2>&1
+  local -i i
+  for (( i = 0; i < 25; i++ )); do
+    sleep 0.2
+    is_running && [[ "$(bypass_state)" == [12] ]] && return 0
+  done
+  osd "dialog-error-symbolic" "Easy Effects did not start"
+  return 1
+}
+
+# Name of the last loaded output preset, empty if none
+loaded_preset() {
+  ee --last-loaded-presets | sed -n 's/^output:[[:space:]]*//p'
+}
+
+# Filters set up in an earlier run. Only valid while Easy Effects is not running:
+# it writes this file on exit.
+saved_filters() {
+  grep -qE '^(plugins|lastLoadedOutputPreset)=.' "${EE_DB}" 2>/dev/null
+}
+
+window_open() {
+  swaymsg -t get_tree \
+    | jq -e --arg id "${APP_ID}" 'any(.. | objects; .app_id? == $id)' >/dev/null
+}
+# }}} = HELPERS ==============================================================
+
+# {{{ = COMMANDS =============================================================
+cmd_toggle() {
+  local target="${APPLIED}"
+  if is_running; then
+    # Never load a preset here: it would replace filters added in the window
+    # and not saved yet.
+    [[ "$(bypass_state)" == "${APPLIED}" ]] && target="${BYPASSED}"
+  elif saved_filters; then
+    start_service
+  else
+    start_service
+    ee --load-preset "${DEFAULT_PRESET}"
+  fi
+  # the set command takes 1 = bypass, 0 = apply
+  if [[ "${target}" == "${BYPASSED}" ]]; then
+    ee_socket global_bypass:1
+  else
+    ee_socket global_bypass:0
+  fi
+  signal_waybar
+
+  if [[ "${target}" == "${APPLIED}" ]]; then
+    local preset
+    preset="$(loaded_preset)"
+    osd "audio-volume-high-symbolic" \
+      "Audio filters on (${preset:-no preset loaded})"
+  else
+    osd "audio-volume-low-symbolic" "Audio filters off"
+  fi
+}
+
+cmd_window() {
+  is_running || start_service
+  if window_open; then
+    # --hide-window has no effect on a running instance (8.2.8). Closing the
+    # window does not quit it.
+    swaymsg "[app_id=\"^${APP_ID}\$\"] kill" >/dev/null
+  else
+    ee
+  fi
+  signal_waybar
+}
+
+# Only looks at the bypass state, to stay cheap: also "on" with no filters set up
+cmd_waybar() {
+  local class="stopped" tip="Audio filters: not running"
+  if is_running; then
+    class="off"
+    tip="Audio filters: off"
+    if [[ "$(bypass_state)" == "${APPLIED}" ]]; then
+      class="on"
+      tip="Audio filters: on"
+    fi
+  fi
+  tip+=$'\n\nClick: window\nRight click, Mod+F11: on/off'
+  # \uf1de: sliders (Font Awesome)
+  jq -cn --arg c "${class}" --arg t "${tip}" \
+    '{text: "\uf1de", class: $c, tooltip: ($t | @html)}'
+}
+# }}} = COMMANDS =============================================================
+
+main() {
+  if ! command -v socat >/dev/null; then
+    printf 'audio-filters: socat not found\n' >&2
+    return 127
+  fi
+  case "${1:-}" in
+    toggle) cmd_toggle ;;
+    window) cmd_window ;;
+    waybar) cmd_waybar ;;
+    -h|--help) usage ;;
+    *) usage >&2; return 2 ;;
+  esac
+}
+
+main "$@"

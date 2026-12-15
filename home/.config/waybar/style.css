@@ -90,6 +90,7 @@ button:hover {
 #power-profiles-daemon,
 #custom-sway-awake,
 #custom-kbd-layout,
+#custom-audio-filters,
 #custom-volume,
 #custom-mic,
 #tray,
@@ -112,6 +113,7 @@ button:hover {
 #power-profiles-daemon,
 #custom-sway-awake,
 #custom-kbd-layout,
+#custom-audio-filters,
 #custom-volume,
 #custom-mic,
 #tray,
@@ -131,6 +133,7 @@ button:hover {
 #power-profiles-daemon:hover,
 #custom-sway-awake:hover,
 #custom-kbd-layout:hover,
+#custom-audio-filters:hover,
 #custom-volume:hover,
 #custom-mic:hover,
 #custom-power-warn:hover,
@@ -368,6 +371,20 @@ button:hover {
 #custom-kbd-layout.alternate {
     background-color: @notice_bg;
     color: #ffffff;
+}
+
+/****************************************************************************
+  Custom module 'audio-filters' (bin/audio-filters, Easy Effects)
+    (base / .off / .stopped) = sound unfiltered    dim
+    .on                      = filters active      info: not the default
+ ****************************************************************************/
+#custom-audio-filters {
+    color: @fg_dim;
+    min-width: 1.4em;
+}
+
+#custom-audio-filters.on {
+    color: @info;
 }
 
 #tray > .passive {
