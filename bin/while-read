@@ -103,6 +103,12 @@ Clipboard Mode [-c]:
   Note that the --allow-duplicates option is ignored in clipboard mode, since only
   clipboard changes are registered as new input.
 
+Failing commands:
+  If COMMAND fails its output is shown as usual, followed by an error message
+  with the exit code, and the next line/item is processed. At the end of the
+  input (ctrl-d) while-read exits with 1 if any command failed (not tracked
+  for [-b]).
+
 Background [-b] option and limitations:
   By default commands are executed in sequence (single threaded) meaning that
   the input is not monitored while a command is still being executed. In case
@@ -318,12 +324,26 @@ history_add() {
   return 0
 }
 
+# Run a command (words $2.., parsed by bash) for an item ($1). A failing command
+# is reported, since it may not print anything itself, but must never end the
+# loop (ERR trap).
+run_cmd() {
+  local -r item="$1"
+  shift
+  local -i rc=0
+  bash <<<"$@" || rc=$?
+  (( rc == 0 )) && return 0
+  p_err "command failed (exit code ${rc}) for: ${item}"
+  return "${rc}"
+}
+
 # start reading / monitoring
 read_loop() {
   local input      # current input (clipboard content / read line)
   local input_prev # input from previous iteration
   local item       # input or part of input (separated via delimiter)
   local first=true # is first iteration?
+  local failed=false # did any (foreground) command fail?
   local readline=false
   local history_last=""
   if use_readline; then
@@ -393,16 +413,19 @@ read_loop() {
         # TODO implement a simple queue to limit number of concurrent jobs
         ${verbose} && echo "${cmd[*]} &"
         ${xnotify} && notify-send -u low 'while-read' "${item}"
-        bash <<<"${cmd[@]}" &
+        run_cmd "${item}" "${cmd[@]}" &
       else
         ${verbose} && echo "${cmd[*]}"
         ${xnotify} && notify-send -u low 'while-read' "${item}"
-        bash <<<"${cmd[@]}"
+        run_cmd "${item}" "${cmd[@]}" || failed=true
       fi
     done < <(printf '%s' "${input}")  # <<< would append a newline to the last item
 
     item=""
   done
+
+  # like xargs: all input is processed, but failures show in the exit code
+  if ${failed}; then exit 1; fi
 }
 
 main() {
