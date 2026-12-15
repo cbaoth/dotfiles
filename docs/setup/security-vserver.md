@@ -237,8 +237,8 @@ committing costs no credential.
 
 Push by hand, usually at the end of a session:
 
-- `notc`: commit now and pull (`notes-sync --no-push`).
-- `notsy`: `notc`, then pull and push; push goes through `git push-token`
+- `notci`: commit now and pull (`notes-sync --no-push`).
+- `notsy`: `notci`, then pull and push; push goes through `git push-token`
   here (`CB_PUSH_NEEDS_TOKEN=1`) and is skipped when nothing is unpushed.
 - `sy`: the same for dotfiles and notes together.
 

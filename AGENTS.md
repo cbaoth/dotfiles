@@ -281,12 +281,12 @@ that names the host and lists the paths) but never pushed: the commits wait
 until the user pushes by hand, usually at the end of an agent session:
 
 ```bash
-notc                      # commit now + pull (notes-sync --no-push)
-notsy                     # notc, then pull + push (git push-token here)
+notci                     # commit now + pull (notes-sync --no-push)
+notsy                     # notci, then pull + push (git push-token here)
 git push-token            # bin/git-push-token
 ```
 
-`notc`/`notsy` and the rest of the `dot*`/`not*` repo wrappers live in
+`notci`/`notsy` and the rest of the `dot*`/`not*` repo wrappers live in
 `home/.aliases` (*REPO SYNC*). Agents on that host may commit notes with a real
 message as usual; just don't try to push.
 
