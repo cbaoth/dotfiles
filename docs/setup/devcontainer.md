@@ -24,6 +24,11 @@ dcre  ~/dotfiles     # rebuild: replace the container, volumes kept
 dcode ~/dotfiles     # VS Code window in the container, NEW window
 ```
 
+The dotfiles and web-tools repos have shortcuts without the path, from any
+directory: `dotdcup`, `dotdcsh`, `dotdcre`, `dotdcrebust`, `dotdcode` and the
+same with `web` (`webdcup`, …; only on hosts with the clone). Clone locations
+are set in *REPO ROOTS* in `home/.aliases`.
+
 The `dc*` shortcuts wrap the `devcontainer` CLI (`@devcontainers/cli`, an npm
 global installed by `22-fnm` from `setup/packages/npm-global.list`). Plain
 docker: `dps`, `dsh NAME`, `dlog NAME`, `dco` (= `docker compose`). All in
@@ -197,8 +202,8 @@ Docker comes from `30-docker`, the devcontainer CLI from `22-fnm` (server
 profile). From a tmux session over SSH (phone, puppet):
 
 ```bash
-dcup ~/git/web-tools-container
-dcsh ~/git/web-tools-container    # zsh in the container
+webdcup    # = dcup ~/git/web-tools-container
+webdcsh    # = dcsh ~/git/web-tools-container (zsh in the container)
 ```
 
 `devcontainer up` keeps the container running (it overrides the command with

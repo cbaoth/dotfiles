@@ -791,6 +791,26 @@ giroot() {
 }
 # }}} - GIT ------------------------------------------------------------------
 
+# {{{ - REPO ROOTS -----------------------------------------------------------
+# Single place for the clone locations behind the dot*/not*/web*/sil* wrappers
+# (CLAUDE CODE, REPO SYNC and DEVCONTAINER below). When a clone moves, change it
+# here only.
+
+# dotfiles is resolved by following the .aliases symlink — same
+# trick dotfiles-link uses — so it works where the clone is not ~/dotfiles.
+_repo_dotfiles() {
+  local _p
+  if _p=$(readlink -f "${HOME}/.aliases" 2>/dev/null); then
+    dirname "$(dirname "${_p}")"
+  else
+    echo "${HOME}/dotfiles"
+  fi
+}
+_repo_notes() { echo "${NOTES_DIR:-${HOME}/notes}"; }
+_repo_silverbullet_space() { echo "/srv/silverbullet/space"; }
+_repo_web_tools() { echo "${WEB_TOOLS_DIR:-${HOME}/git/web-tools-container}"; }
+# }}} - REPO ROOTS -----------------------------------------------------------
+
 # {{{ - CLAUDE CODE (AI) -----------------------------------------------------
 # Claude Code launchers.
 # Name scheme: <prefix>c[c|r][w|m], plus <prefix>cws and aicu
@@ -798,6 +818,7 @@ giroot() {
 #   ai  = run in the current directory
 #   dot = run in the dotfiles workspace (this repo); cwd is restored on exit
 #   not = run in the private notes repo ($NOTES_DIR or ~/notes)
+#   web = run in the web-tools repo (_repo_web_tools)
 #   sil = run in the SilverBullet main space (/srv/silverbullet/space)
 # Suffixes:
 #   u  = update the local Claude Code installation (aicu only)
@@ -808,8 +829,8 @@ giroot() {
 #   m  = mobile mode: driving a session from a phone/tablet over SSH, where
 #        manual steps are handed over as staged scripts instead of commands to
 #        type. See ~/.claude/skills/mobile-mode/SKILL.md.
-# Defined only where claude is installed and, for not/sil, the target dir
-# exists.
+# Defined only where claude is installed and, for not/web/sil, the target
+# dir exists.
 
 if command -v claude >/dev/null 2>&1; then
   alias aic='claude'
@@ -830,8 +851,8 @@ if command -v claude >/dev/null 2>&1; then
   alias aicrm='claude -r --append-system-prompt "$CC_MOBILE"'
 
   # Workspace variants: subshell so the caller's cwd survives. Repo roots come
-  # from _repo_dotfiles/_repo_notes (REPO SYNC below, resolved at call time), so
-  # a clone outside ~/dotfiles works too. dotfiles needs no guard: this file is
+  # from the _repo_* functions (REPO ROOTS above, resolved at call time), so a
+  # clone outside ~/dotfiles works too. dotfiles needs no guard: this file is
   # part of it.
   dotc()   { ( cd "$(_repo_dotfiles)" && claude "$@" ); }
   dotcc()  { ( cd "$(_repo_dotfiles)" && claude -c "$@" ); }
@@ -844,7 +865,7 @@ if command -v claude >/dev/null 2>&1; then
   dotccm() { ( cd "$(_repo_dotfiles)" && claude -c --append-system-prompt "$CC_MOBILE" "$@" ); }
   dotcrm() { ( cd "$(_repo_dotfiles)" && claude -r --append-system-prompt "$CC_MOBILE" "$@" ); }
 
-  if [[ -d "${NOTES_DIR:-${HOME}/notes}" ]]; then
+  if [[ -d "$(_repo_notes)" ]]; then
     notc()   { ( cd "$(_repo_notes)" && claude "$@" ); }
     notcc()  { ( cd "$(_repo_notes)" && claude -c "$@" ); }
     notcr()  { ( cd "$(_repo_notes)" && claude -r "$@" ); }
@@ -856,11 +877,21 @@ if command -v claude >/dev/null 2>&1; then
     notccm() { ( cd "$(_repo_notes)" && claude -c --append-system-prompt "$CC_MOBILE" "$@" ); }
     notcrm() { ( cd "$(_repo_notes)" && claude -r --append-system-prompt "$CC_MOBILE" "$@" ); }
   fi
+  if [[ -d "$(_repo_web_tools)" ]]; then
+    webc()   { ( cd "$(_repo_web_tools)" && claude "$@" ); }
+    webcc()  { ( cd "$(_repo_web_tools)" && claude -c "$@" ); }
+    webcr()  { ( cd "$(_repo_web_tools)" && claude -r "$@" ); }
+    webcw()  { ( cd "$(_repo_web_tools)" && claude --remote-control "$@" ); }
+    webcws() { ( cd "$(_repo_web_tools)" && claude remote-control "$@" ); }
+    webccw() { ( cd "$(_repo_web_tools)" && claude -c --remote-control "$@" ); }
+    webcrw() { ( cd "$(_repo_web_tools)" && claude -r --remote-control "$@" ); }
+    webcm()  { ( cd "$(_repo_web_tools)" && claude --append-system-prompt "$CC_MOBILE" "$@" ); }
+    webccm() { ( cd "$(_repo_web_tools)" && claude -c --append-system-prompt "$CC_MOBILE" "$@" ); }
+    webcrm() { ( cd "$(_repo_web_tools)" && claude -r --append-system-prompt "$CC_MOBILE" "$@" ); }
+  fi
   # Guarded by the dir rather than living in the vserver's host file, so any
   # host that gets a SilverBullet space later picks these up without a copy.
-  # Path is hardcoded here: _repo_silverbullet_space is defined further down
-  # (fine inside the functions, which resolve it at call time).
-  if [[ -d "/srv/silverbullet/space" ]]; then
+  if [[ -d "$(_repo_silverbullet_space)" ]]; then
     silc()   { ( cd "$(_repo_silverbullet_space)" && claude "$@" ); }
     silcc()  { ( cd "$(_repo_silverbullet_space)" && claude -c "$@" ); }
     silcr()  { ( cd "$(_repo_silverbullet_space)" && claude -r "$@" ); }
@@ -1237,24 +1268,12 @@ dotfiles-update() {
 alias dotu='dotfiles-update'
 # }}} - DOTFILES MANAGEMENT --------------------------------------------------
 
-# {{{ - REPO SYNC (dotfiles / notes) -----------------------------------------
-# Both repos live on several hosts and are pushed by hand. On the public-facing
+# {{{ - REPO SYNC (dotfiles / notes / web-tools) -----------------------------
+# These repos live on several hosts and are pushed by hand. On the public-facing
 # vserver the stored token is READ-ONLY, so `git push` there fails with 403 and
 # `git push-token` must prompt instead (see bin/git-push-token). These wrappers
-# remove the cd/pull/push dance without hiding that distinction.
-
-# Repo roots. dotfiles is resolved by following the .aliases symlink — same
-# trick dotfiles-link uses — so it works where the clone is not ~/dotfiles.
-_repo_dotfiles() {
-  local _p
-  if _p=$(readlink -f "${HOME}/.aliases" 2>/dev/null); then
-    dirname "$(dirname "${_p}")"
-  else
-    echo "${HOME}/dotfiles"
-  fi
-}
-_repo_notes() { echo "${NOTES_DIR:-${HOME}/notes}"; }
-_repo_silverbullet_space() { echo "/srv/silverbullet/space"; }
+# remove the cd/pull/push dance without hiding that distinction. Repo locations:
+# REPO ROOTS above. web* exists only on hosts with the clone.
 
 # Does a plain `git push` stand any chance on this host?
 #
@@ -1340,7 +1359,17 @@ gisy() { repo-sync "$(git rev-parse --show-toplevel)"; }
 dotsy() { repo-sync "$(_repo_dotfiles)" && dotfiles-link; }
 notsy() { notc && repo-sync "$(_repo_notes)"; }
 
-# Both repos. Independent, so a failure in one does not skip the other.
+# web-tools: plain code repo, so no autosave commit and no relinking.
+if [[ -d "$(_repo_web_tools)" ]]; then
+  webg() { _repo_git "$(_repo_web_tools)" "$@"; }
+  alias webs='webg status -sb'
+  alias webpu='webg push'
+  alias webu='webg pull --rebase --autostash'
+  websy() { repo-sync "$(_repo_web_tools)"; }
+fi
+
+# dotfiles + notes (not web-tools: websy). Independent, so a failure in one does
+# not skip the other.
 syncall() {
   local _rc=0
   dotsy || _rc=1
@@ -1544,6 +1573,19 @@ if command -v devcontainer >/dev/null 2>&1; then
     _cb_tmux_skip_env && opts+=(--remote-env CB_TMUX_SKIP=1)
     devcontainer exec --workspace-folder "${1:-.}" "${opts[@]}" zsh -l
   }
+
+  # Fixed-repo variants, <repo prefix> + dc* name: dotdcup = dcup on the dotfiles
+  # repo, webdcsh = dcsh on web-tools. Arguments are passed on after DIR.
+  dotdcup()     { dcup "$(_repo_dotfiles)" "$@"; }
+  dotdcre()     { dcre "$(_repo_dotfiles)" "$@"; }
+  dotdcrebust() { dcrebust "$(_repo_dotfiles)" "$@"; }
+  dotdcsh()     { dcsh "$(_repo_dotfiles)" "$@"; }
+  if [[ -d "$(_repo_web_tools)" ]]; then
+    webdcup()     { dcup "$(_repo_web_tools)" "$@"; }
+    webdcre()     { dcre "$(_repo_web_tools)" "$@"; }
+    webdcrebust() { dcrebust "$(_repo_web_tools)" "$@"; }
+    webdcsh()     { dcsh "$(_repo_web_tools)" "$@"; }
+  fi
 fi
 
 # Open the devcontainer of DIR in a NEW VS Code window; the current window
@@ -1556,6 +1598,10 @@ if command -v code >/dev/null 2>&1; then
     _hex="$(printf '%s' "${_dir}" | od -An -tx1 | tr -d ' \n')"
     code --new-window --folder-uri "vscode-remote://dev-container+${_hex}${2:-/workspace}"
   }
+  dotdcode() { dcode "$(_repo_dotfiles)" "$@"; }
+  if [[ -d "$(_repo_web_tools)" ]]; then
+    webdcode() { dcode "$(_repo_web_tools)" "$@"; }
+  fi
 fi
 # }}} - DOCKER / DEVCONTAINER ------------------------------------------------
 
