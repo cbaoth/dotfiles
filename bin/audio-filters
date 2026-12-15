@@ -5,7 +5,7 @@
 # shellcheck shell=bash
 #
 # Front end for the Easy Effects audio filters: switch them on/off (global
-# bypass), show/hide the window, report the state to waybar.
+# bypass), show/hide the window, quit it, report the state to waybar.
 # Bound to Mod+F11 (sway) and the waybar custom/audio-filters module.
 # See docs/setup/easyeffects.md and `audio-filters --help`.
 
@@ -33,6 +33,8 @@ Commands:
             the background if needed, with the filters on; if no filters were
             ever set up, that start also loads the preset '${DEFAULT_PRESET}'.
   window    Show or hide the Easy Effects window (starts it if needed).
+  quit      Quit Easy Effects including its background service; audio then goes
+            straight to the output device again.
   waybar    Print the state as waybar JSON. Classes: on, off, stopped.
 EOF
 }
@@ -142,6 +144,22 @@ cmd_window() {
   signal_waybar
 }
 
+cmd_quit() {
+  is_running || return 0
+  ee --quit || true
+  local -i i
+  for (( i = 0; i < 25; i++ )); do
+    if ! is_running; then
+      signal_waybar
+      osd "audio-volume-low-symbolic" "Easy Effects quit"
+      return 0
+    fi
+    sleep 0.2
+  done
+  osd "dialog-error-symbolic" "Easy Effects did not quit"
+  return 1
+}
+
 # Only looks at the bypass state, to stay cheap: also "on" with no filters set up
 cmd_waybar() {
   local class="stopped" tip="Audio filters: not running"
@@ -153,7 +171,7 @@ cmd_waybar() {
       tip="Audio filters: on"
     fi
   fi
-  tip+=$'\n\nClick: window\nRight click, Mod+F11: on/off'
+  tip+=$'\n\nClick: window\nRight click, Mod+F11: on/off\nMiddle click: quit'
   # \uf1de: sliders (Font Awesome)
   jq -cn --arg c "${class}" --arg t "${tip}" \
     '{text: "\uf1de", class: $c, tooltip: ($t | @html)}'
@@ -168,6 +186,7 @@ main() {
   case "${1:-}" in
     toggle) cmd_toggle ;;
     window) cmd_window ;;
+    quit) cmd_quit ;;
     waybar) cmd_waybar ;;
     -h|--help) usage ;;
     *) usage >&2; return 2 ;;

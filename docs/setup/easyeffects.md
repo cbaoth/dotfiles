@@ -17,7 +17,7 @@ needed. On trial since 2026-12-15: measured, not yet judged by ear.
   `setup/packages/desktop.list`. The LSP plugins are only a Recommends, which
   `system-setup` skips, but compressor, limiter and equalizer need them.
 - **Not started at login.** The first toggle starts it in service mode; closing
-  the window keeps the filters running, `easyeffects -q` quits.
+  the window keeps the filters running.
 - **Set by hand in the app's preferences** (kept in
   `~/.config/easyeffects/db/`, which also holds device names and window state,
   so it is per machine and not in the repo):
@@ -37,11 +37,12 @@ needed. On trial since 2026-12-15: measured, not yet judged by ear.
 | Mod+F11 | filters on/off (global bypass), with OSD |
 | waybar sliders icon, click | show/hide the window (top right, sticky) |
 | waybar sliders icon, right click | filters on/off |
+| waybar sliders icon, middle click | quit the app and its service (`audio-filters quit`) |
 
-Blue icon = filters on, dim = off or not running. All of it is
-`bin/audio-filters`. Good to know:
+Icon: green = filters on, yellow = app running but filters off, dim = not
+running (colours in `style.css`). All of it is `bin/audio-filters`. Good to know:
 
-- The icon follows the bypass switch only: it is also blue when the filter list
+- The icon follows the bypass switch only: it is also green when the filter list
   is empty. It polls every 5 s.
 - The script switches and polls over the app's socket
   (`$XDG_RUNTIME_DIR/EasyEffectsServer`, via `socat` from `personal.list`), not
@@ -62,7 +63,7 @@ as a directory, see `LINK_DIRS`): whatever is saved in the window shows up in
 
 If `dotfiles-link` replaces the preset directory while Easy Effects is running,
 the app keeps watching the old one and its preset list stays empty, although
-saving works. Restart it: `easyeffects -q`, then `audio-filters window`.
+saving works. Restart it: middle click, then click the waybar icon.
 
 ### `leveler`
 

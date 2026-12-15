@@ -375,16 +375,22 @@ button:hover {
 
 /****************************************************************************
   Custom module 'audio-filters' (bin/audio-filters, Easy Effects)
-    (base / .off / .stopped) = sound unfiltered    dim
-    .on                      = filters active      info: not the default
+    (base / .stopped) = app not running            dim
+    .off              = app running, filters off   notice: easy to forget
+    .on               = filters active             ok, as the app's own button
+  The app shows "off" in red; here red (@crit) is kept for broken/dangerous.
  ****************************************************************************/
 #custom-audio-filters {
     color: @fg_dim;
     min-width: 1.4em;
 }
 
+#custom-audio-filters.off {
+    color: @notice;
+}
+
 #custom-audio-filters.on {
-    color: @info;
+    color: @ok;
 }
 
 #tray > .passive {

@@ -135,7 +135,7 @@ Some examples can be seen in the [Dot-files](#dot-files) list above.
 | `bin/ff-copy-mpv-bookmarks` | Copy MPV bookmarks from Firefox. |
 | `bin/getbyext` | Get files by extension from a given URL using wget. |
 | `bin/anim-cycle` | Turn an animated GIF or WebP into a seamless ping-pong loop by appending the reversed frames (ImageMagick's "patrol cycle"); also converts between GIF and WebP. |
-| `bin/audio-filters` | Switch the Easy Effects audio filters on/off (`toggle`, Mod+F11), show/hide its window (`window`), waybar state (`waybar`). Setup: `docs/setup/easyeffects.md`. |
+| `bin/audio-filters` | Switch the Easy Effects audio filters on/off (`toggle`, Mod+F11), show/hide its window (`window`), quit it (`quit`), waybar state (`waybar`). Setup: `docs/setup/easyeffects.md`. |
 | `bin/gif-delay` | GIF frame delay inspector/modifier. |
 | `bin/git-fix-chmod` | Fix Git file permissions (chmod). |
 | `bin/git-push-token` | `git push-token` — push with an interactively-supplied token, disabling every credential helper so nothing is stored or cached. For hosts that hold a read-only credential (see `AGENTS.md`, *`~/notes` sync*). |
