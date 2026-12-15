@@ -145,7 +145,10 @@ session running in it is gone.
 
 1. **Iterate with the CLI.** Use `dcup`/`dcre` to build, read the errors in
    the terminal, and `dcsh` to poke around. The host window and its Claude
-   session are never touched.
+   session are never touched. When `devcontainer up` fails, `dcup`/`dcre`
+   run the project's `.devcontainer/on-up-failure` (if executable) so it
+   can explain the failure in plain words; web-tools uses it to flag a
+   rejected VPN login.
 2. **Never click "Reopen in Container" in the host window.** Answer the
    prompt with *Don't Show Again* per workspace. Dev Containers 0.469 has no
    global setting for that prompt.

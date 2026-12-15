@@ -1518,10 +1518,22 @@ if command -v devcontainer >/dev/null 2>&1; then
   # containerEnv ${localEnv:TZ}, compose ${TZ}). A bind mount of /etc/localtime
   # does not work: docker follows the image's symlink and overwrites
   # /usr/share/zoneinfo/Etc/UTC, so Java still sees UTC.
+  # On failure, runs DIR/.devcontainer/on-up-failure if executable: a
+  # project's own diagnosis in plain words (e.g. web-tools: rejected VPN
+  # login). Same trust as initializeCommand, which up already runs from DIR.
+  _cb_dc_up() {
+    local dir="$1" rc=0
+    TZ="${TZ:-$(timedatectl show -p Timezone --value 2>/dev/null)}" \
+      devcontainer up --workspace-folder "${dir}" "${@:2}" || rc=$?
+    if (( rc != 0 )) && [[ -x "${dir}/.devcontainer/on-up-failure" ]]; then
+      "${dir}/.devcontainer/on-up-failure" || true
+    fi
+    return "${rc}"
+  }
   # build if needed, then start the devcontainer of DIR
-  dcup() { TZ="${TZ:-$(timedatectl show -p Timezone --value 2>/dev/null)}" devcontainer up --workspace-folder "${1:-.}" "${@:2}"; }
+  dcup() { _cb_dc_up "${1:-.}" "${@:2}"; }
   # rebuild: replace the existing container (named volumes are kept)
-  dcre() { TZ="${TZ:-$(timedatectl show -p Timezone --value 2>/dev/null)}" devcontainer up --workspace-folder "${1:-.}" --remove-existing-container "${@:2}"; }
+  dcre() { _cb_dc_up "${1:-.}" --remove-existing-container "${@:2}"; }
   # rebuild with a fresh dotfiles clone + system-setup run (new CACHE_BUST)
   dcrebust() { CACHE_BUST="$(date +%s)" dcre "$@"; }
   # login shell in the running devcontainer of DIR (CB_TMUX_SKIP: see
