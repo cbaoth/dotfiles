@@ -60,6 +60,10 @@ as a directory, see `LINK_DIRS`): whatever is saved in the window shows up in
 `git status` and reaches the other desktop. Load one from the window or with
 `easyeffects -l NAME`.
 
+If `dotfiles-link` replaces the preset directory while Easy Effects is running,
+the app keeps watching the old one and its preset list stays empty, although
+saving works. Restart it: `easyeffects -q`, then `audio-filters window`.
+
 ### `leveler`
 
 Compressor (threshold -36 dB, ratio 4:1, attack 10 ms, release 250 ms, makeup
