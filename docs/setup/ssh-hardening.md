@@ -244,6 +244,25 @@ authenticate as you while the session is open. Because `lock-secrets --ssh`
 empties the agent on lock, a forwarded socket goes empty too, and "missing
 key" errors after locking are expected.
 
+**GitHub from saito without forwarding (2026-12-11):** a `Match` block in
+saito's `~/.ssh/config` falls back to the local passphrase-protected key and
+keeps it in the systemd `ssh-agent` for 8h. Manual on purpose (the file is
+machine-local):
+
+```sshconfig
+Match originalhost github.com exec "case $SSH_AUTH_SOCK in */gcr/ssh) exit 0;; esac; ssh-add -l >/dev/null 2>&1; [ $? -eq 2 ]"
+  IdentityAgent /run/user/%i/openssh_agent
+  IdentityFile ~/.ssh/id_ed25519
+  AddKeysToAgent 8h
+```
+
+- Matches only without a usable agent (none, dead socket, or the `gcr` default
+  from `.common_env`), so a forwarded agent is left alone.
+- `originalhost` keeps aliases such as `github-notes` out.
+- With lingering enabled the key stays loaded after logout, until the 8h are
+  over. Drop it early with
+  `SSH_AUTH_SOCK=/run/user/$(id -u)/openssh_agent ssh-add -D`.
+
 **Rejected: KeePassXC "require user confirmation" per key.** Tested
 2026-10-17: works technically, but `ssh-askpass` pops a global modal that
 grabs the keyboard, and background users of the key (likely `notes-sync`,

@@ -671,6 +671,10 @@ scoped to cbaoth/notes**, used through the ssh alias `github-notes`
 (`IdentitiesOnly yes`; remote `git@github-notes:cbaoth/notes.git`). Interim
 until the repos move to Forgejo; then the key needs adding there instead.
 
+**Progress (2026-12-11, saito):** `dotfiles` uses SSH (switched 2026-12-10; the
+saito PAT has expired). Without agent forwarding the local `~/.ssh/id_ed25519`
+is used, cached for 8h, see *Client side* in `docs/setup/ssh-hardening.md`.
+
 - [ ] [M] Generate a dedicated ed25519 key per remote host (saito, vserver,
       WSL@work); add each to GitHub; retire the shared PAT.
 - [~] [S] Switch own-repo remotes from HTTPS to SSH
