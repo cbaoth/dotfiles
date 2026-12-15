@@ -309,20 +309,47 @@ _zone_window_id() {
 # Each tick is a fresh process, so "have we already put the machine to sleep in
 # this window, and how often was it woken since" lives in a one-line state file:
 #   <window-id> <marker> [wake-epoch ...]
-# The marker is boot id + the kernel's successful-suspend counter, so a wake (or
-# a reboot) is seen as a changed marker, while a failed suspend is not. It is in
-# /var/lib on purpose: a reboot within the window does not reset anything.
+# The marker is "boot id:suspend count:slept seconds" (see _suspend_marker), so
+# a wake (or a reboot) is seen by _marker_slept, while a failed suspend is not.
+# It is in /var/lib on purpose: a reboot within the window does not reset
+# anything.
 declare BSS_SLEEP_STATE_DEFAULT="/var/lib/bedtime-shutdown/sleep.state"
 # shellcheck disable=SC2034  # read by bedtime-shutdown.sh
 declare SLEEP_REENTRY=false
 declare -a SLEEP_WAKES=()
 
+# BOOT:COUNT:SLEPT - boot id, the kernel's successful-suspend counter, and the
+# seconds spent asleep since boot (CLOCK_BOOTTIME - CLOCK_MONOTONIC; empty
+# without python3). SLEPT is set early in resume; COUNT only after the tasks
+# are thawed, so the tick that systemd fires right on resume (Persistent=true)
+# can still read the old COUNT (seen on motoko 2026-12-15: 20 h of sleep counted
+# as use, and a phantom wake one tick later).
 _suspend_marker() {
   if _bss_test_env BSS_TEST_MARKER; then printf '%s' "$BSS_TEST_MARKER"; return 0; fi
-  local boot="" count=""
+  local boot="" count="" slept=""
   read -r boot < /proc/sys/kernel/random/boot_id 2>/dev/null || true
   read -r count < /sys/power/suspend_stats/success 2>/dev/null || true
-  printf '%s:%s' "${boot:-?}" "${count:-?}"
+  slept=$(python3 -I -S -c 'import time; c = time.clock_gettime
+print(int(c(time.CLOCK_BOOTTIME) - c(time.CLOCK_MONOTONIC)))' 2>/dev/null) || slept=""
+  [[ "$slept" =~ ^[0-9]+$ ]] || slept=""
+  printf '%s:%s:%s' "${boot:-?}" "${count:-?}" "$slept"
+}
+
+# _marker_slept OLD NEW: true if the machine slept or rebooted between two
+# markers. With SLEPT in both, only SLEPT decides (2 s margin for the jitter of
+# reading two clocks), so the late COUNT bump is not a second wake.
+_marker_slept() {
+  local -r old=$1 new=$2
+  [[ "$old" == "$new" ]] && return 1
+  local ob oc os nb nc ns
+  IFS=: read -r ob oc os <<<"$old"
+  IFS=: read -r nb nc ns <<<"$new"
+  [[ "$ob" != "$nb" ]] && return 0
+  if [[ "$os" =~ ^[0-9]+$ && "$ns" =~ ^[0-9]+$ ]]; then
+    (( ns - os >= 2 ))
+    return
+  fi
+  [[ "$oc" != "$nc" ]]
 }
 
 # Called on every sleep-phase tick with the window id (_zone_window_id). Sets
@@ -346,7 +373,7 @@ _sleep_state_update() {
     for t in $old_wakes; do
       [[ "$t" =~ ^[0-9]+$ ]] && (( now - t < keep_s )) && SLEEP_WAKES+=("$t")
     done
-    [[ "$old_marker" != "$marker" ]] && SLEEP_WAKES+=("$now")
+    _marker_slept "$old_marker" "$marker" && SLEEP_WAKES+=("$now")
   fi
 
   if [[ "${DRY_RUN:-false}" == "true" ]]; then _log_debug "[DRY-RUN] would update sleep state: $file"; return 0; fi
@@ -365,20 +392,36 @@ _sleep_state_update() {
 
 # {{{ = USAGE LIMITS (session break + daily cap) =============================
 # A usage counter driven by the 1-minute tick. The time between two ticks counts
-# as use unless the machine slept or rebooted in between (suspend marker
-# changed): idle time counts, and a stopped timer cannot fake a break. The
+# as use unless the machine slept or rebooted in between (_marker_slept), or the screen was locked at both ticks: other idle time counts, and
+# a stopped timer cannot fake a break. Asleep and locked add up to one away
+# period (LOCK_SINCE); BSS_SESSION_BREAK minutes of it start a new session. The
 # counters become dynamic zones (src break / daily / limit) that _zones_load
 # appends, so PAM, root-shell kill, tamper protection and suspend follow them
 # like any configured zone. One state line, times in epoch seconds:
-#   DAY DAY_USED_S SESSION_USED_S LAST_EPOCH MARKER BREAK_START BREAK_UNTIL DAILY_HIT
+#   DAY DAY_USED_S SESSION_USED_S LAST_EPOCH MARKER BREAK_START BREAK_UNTIL DAILY_HIT LOCK_SINCE
 declare BSS_USAGE_STATE_DEFAULT="/var/lib/bedtime-shutdown/usage.state"
 declare USAGE_LOADED=false USAGE_DAY="" USAGE_MARKER="" USAGE_EVENT=""
 declare -i USAGE_DAY_USED=0 USAGE_SESSION_USED=0 USAGE_LAST=0
-declare -i USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0
+declare -i USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0 USAGE_LOCK_SINCE=0
 # Resolved config (minutes, levels as numbers), set by _usage_cfg.
 declare -i USAGE_SESSION_MAX=0 USAGE_SESSION_BREAK=30 USAGE_SESSION_LVL=4
 declare -i USAGE_DAILY_MAX=0 USAGE_DAILY_LVL=4 USAGE_NOSUDO_BEFORE=0
 declare -a USAGE_WARN=() USAGE_PROBLEMS=()
+
+# True if the user's screen is locked right now: a process of BSS_USER_NAME runs
+# the BSS_LOCK_SCREEN_EXE binary (by /proc exe, so a renamed process does not
+# count). Empty setting = never (locked time counts as use).
+_screen_locked() {
+  if _bss_test_env BSS_TEST_LOCKED; then [[ "$BSS_TEST_LOCKED" == 1 ]]; return; fi
+  local -r want="${BSS_LOCK_SCREEN_EXE-/usr/bin/swaylock}"
+  [[ -n "$want" && -n "${BSS_USER_NAME:-}" ]] || return 1
+  local pid exe
+  for pid in $(pgrep -x -u "$BSS_USER_NAME" "${want##*/}" 2>/dev/null); do
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+    [[ "${exe% (deleted)}" == "$want" ]] && return 0  # " (deleted)": binary upgraded
+  done
+  return 1
+}
 
 # Minute of the day (local time) of an epoch.
 _epoch_min() { local hm; printf -v hm '%(%H%M)T' "$1"; _hhmm_to_min "$hm"; }
@@ -438,10 +481,10 @@ _usage_load() {
   _usage_cfg
   USAGE_LOADED=true USAGE_EVENT="" USAGE_DAY="" USAGE_MARKER=""
   USAGE_DAY_USED=0 USAGE_SESSION_USED=0 USAGE_LAST=0
-  USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0
-  local day="" du="" su="" last="" marker="" bs="" bu="" dh=""
+  USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0 USAGE_LOCK_SINCE=0
+  local day="" du="" su="" last="" marker="" bs="" bu="" dh="" ls=""
   if [[ -r "$file" ]]; then
-    read -r day du su last marker bs bu dh < "$file" || true
+    read -r day du su last marker bs bu dh ls < "$file" || true
   fi
   local -r num='^[0-9]{1,12}$'
   [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && USAGE_DAY=$day
@@ -451,6 +494,7 @@ _usage_load() {
   [[ "$bs" =~ $num ]] && USAGE_BREAK_START=$(( 10#$bs ))
   [[ "$bu" =~ $num ]] && USAGE_BREAK_UNTIL=$(( 10#$bu ))
   [[ "$dh" =~ $num ]] && USAGE_DAILY_HIT=$(( 10#$dh ))
+  [[ "$ls" =~ $num ]] && USAGE_LOCK_SINCE=$(( 10#$ls ))
   USAGE_MARKER=$marker
   return 0
 }
@@ -461,8 +505,9 @@ _usage_save() {
   mkdir -p "$(dirname "$file")" 2>/dev/null || true
   local tmp
   if tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) \
-      && printf '%s %d %d %d %s %d %d %d\n' "$USAGE_DAY" "$USAGE_DAY_USED" "$USAGE_SESSION_USED" \
-          "$USAGE_LAST" "${USAGE_MARKER:-?}" "$USAGE_BREAK_START" "$USAGE_BREAK_UNTIL" "$USAGE_DAILY_HIT" > "$tmp" \
+      && printf '%s %d %d %d %s %d %d %d %d\n' "$USAGE_DAY" "$USAGE_DAY_USED" "$USAGE_SESSION_USED" \
+          "$USAGE_LAST" "${USAGE_MARKER:-?}" "$USAGE_BREAK_START" "$USAGE_BREAK_UNTIL" "$USAGE_DAILY_HIT" \
+          "$USAGE_LOCK_SINCE" > "$tmp" \
       && mv -f "$tmp" "$file"; then
     return 0
   fi
@@ -476,9 +521,11 @@ _usage_tick() {
   _usage_load
   (( USAGE_SESSION_MAX > 0 || USAGE_DAILY_MAX > 0 )) || return 0
   local -ri now=$(_now_epoch)
-  local marker today
+  local marker today locked=false slept=false
   marker=$(_suspend_marker); today=$(_allowance_today)
-  local -r marker today
+  _screen_locked && locked=true
+  _marker_slept "$USAGE_MARKER" "$marker" && slept=true
+  local -r marker today locked slept
 
   if [[ "$USAGE_DAY" != "$today" ]]; then
     USAGE_DAY=$today USAGE_DAY_USED=0 USAGE_DAILY_HIT=0
@@ -486,7 +533,9 @@ _usage_tick() {
   if (( USAGE_LAST > 0 )); then
     local -i gap=$(( now - USAGE_LAST ))
     (( gap < 0 )) && gap=0
-    if [[ "$USAGE_MARKER" == "$marker" ]]; then
+    if [[ "$slept" == false && "$locked" == true ]] && (( USAGE_LOCK_SINCE > 0 )); then
+      : # Locked at both ticks: away, not counted.
+    elif [[ "$slept" == false ]]; then
       # Awake since the last tick: all of it counts (the session is frozen
       # during a forced break and restarts when the break is over).
       USAGE_DAY_USED=$(( USAGE_DAY_USED + gap ))
@@ -495,6 +544,20 @@ _usage_tick() {
       _log_info "Slept/off for $(( gap / 60 )) min: session counter reset."
       USAGE_SESSION_USED=0
     fi
+  fi
+  # Away period: starts at the first tick that sees the lock, or at the last
+  # tick before a sleep the machine woke from into the lock screen.
+  if [[ "$locked" == true ]]; then
+    if (( USAGE_LOCK_SINCE == 0 )); then
+      USAGE_LOCK_SINCE=$now
+      [[ "$slept" == true ]] && (( USAGE_LAST > 0 )) && USAGE_LOCK_SINCE=$USAGE_LAST
+    fi
+    if (( USAGE_BREAK_UNTIL == 0 && USAGE_SESSION_USED > 0 && now - USAGE_LOCK_SINCE >= USAGE_SESSION_BREAK * 60 )); then
+      _log_info "Away (locked/asleep) for $(( ( now - USAGE_LOCK_SINCE ) / 60 )) min: session counter reset."
+      USAGE_SESSION_USED=0
+    fi
+  else
+    USAGE_LOCK_SINCE=0
   fi
   if (( USAGE_BREAK_UNTIL > 0 && now >= USAGE_BREAK_UNTIL )); then
     _log "Forced break over: session counter reset."
@@ -632,6 +695,11 @@ _usage_status_lines() {
   echo "SESSION_BREAK=${USAGE_SESSION_BREAK}"
   echo "SESSION_LEVEL=$(_level_name "$USAGE_SESSION_LVL")"
   echo "SESSION_USED=$(( USAGE_SESSION_USED / 60 ))"
+  if (( USAGE_LOCK_SINCE > 0 )); then
+    echo "LOCKED_SINCE=$(_format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_LOCK_SINCE")")")"
+  else
+    echo "LOCKED_SINCE="
+  fi
   if (( USAGE_BREAK_UNTIL > $(_now_epoch) )); then
     echo "BREAK_UNTIL=$(_format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_BREAK_UNTIL")")")"
   else

@@ -154,9 +154,23 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
 - [ ] [M] bedtime-shutdown: per-zone allowance, X free minutes inside a block
   (Cold Turkey style). Not usable when going straight from free time into the
   block, so it cannot extend a long stretch.
-- [ ] [S] bedtime-shutdown: a locked screen counts as a break for the usage
-  limits (real `/usr/bin/swaylock` running as the user; `/etc/pam.d/swaylock`
-  has no account stack, so pam_time never blocks the unlock).
+- [x] [S] bedtime-shutdown: a locked screen counts as a break for the usage
+  limits (`BSS_LOCK_SCREEN_EXE`, done 2026-12-15).
+  - [ ] [S] Known gap: detection only checks that the real swaylock binary
+    runs as the user, not that it locks *the* visible session. Harden if it
+    ever matters: tie the process to the active sway session (its
+    `WAYLAND_DISPLAY` / socket, or the compositor's lock state if sway ever
+    exposes it via IPC). Same rule as the recovery-path item: no recipe here.
+- [ ] [S] bedtime-shutdown: a break end that runs straight into a zone should
+  say so ("break until 16:17" when the 16:30-18:30 block follows reads like
+  free time in between; show the zone's end, or "then the 16:30 block").
+- [ ] [S] bedtime-shutdown: strip bypass hints from root's shell history.
+  Root's zsh/bash history on motoko held a ready-made list of commands that
+  turn the system off (timer stop/disable, `chattr`, config edits), which made
+  the way out a matter of recalling them. Idea: the tick or re-arm drops
+  history lines that touch bedtime files/units, at least during zones. Decide
+  first whether that is worth it (history is easy to recall anyway, and
+  rewriting root's history file has its own risks).
 - IDEA: bedtime-shutdown: more extensive logging, usage stats and reports over
   days and weeks.
 - [ ] `bin/tts-clean` optional extras, only if listening shows a need

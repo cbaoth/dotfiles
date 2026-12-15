@@ -85,6 +85,9 @@ BSS_SLEEP_REGRACE=0
 BSS_GRACE_PERIOD_USER=0
 BSS_GRACE_PERIOD_SYSTEM=0
 BSS_KILL_ROOT_SHELLS=list
+BSS_SESSION_MAX=120
+BSS_SESSION_BREAK=30
+BSS_DAILY_MAX=360
 {self.extra}
 """
         )
@@ -97,6 +100,7 @@ BSS_KILL_ROOT_SHELLS=list
             "TMPDIR": str(self.tmp),
             "BSS_TEST_EPOCH": str(at),
             "BSS_TEST_MARKER": marker,
+            "BSS_TEST_LOCKED": "0",
         }
 
     def lib(self, code: str, at: int, marker: str = "boot:0", dry: bool = False) -> str:
@@ -150,8 +154,8 @@ def bt(tmp_path: Path) -> Bedtime:
     [
         ("10:30", "none"),
         ("12:00", "suspend"),
-        ("13:59", "suspend"),
-        ("14:00", "none"),
+        ("13:29", "suspend"),
+        ("13:30", "none"),
         ("16:45", "suspend"),  # suspend wins over the 17:00 locked zone
         ("18:30", "locked"),
         ("19:30", "nosudo"),
@@ -212,8 +216,8 @@ def test_window_id_stable_within_zone_and_across_midnight(bt: Bedtime) -> None:
 def test_pam_rules_from_zones(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _reassert_pam >/dev/null", epoch("11:00"))
     assert bt.pam_rules() == [
-        f"*; *; {USER}; !Al1200-1400",
-        f"*; *; {USER}; !Al1630-1830",
+        f"*; *; {USER}; !Al1200-1330",
+        f"*; *; {USER}; !Al1630-1800",
         f"sudo; *; {USER}; !Al1900-0700",
         f"*; *; {USER}; !Al2100-0700",
         f"*; *; {USER}; !Al2200-0700",
@@ -306,7 +310,7 @@ def test_tamper_refuse_names_end(bt: Bedtime) -> None:
     out = bt.lib('_tamper_refuse "unlock" 2>&1', epoch("17:30"))
     assert "until 09:00" in out  # locked through the night up to the failsafe
     out = bt.lib('_tamper_refuse "unlock" 2>&1', epoch("12:30"))
-    assert "until 14:00" in out
+    assert "until 13:30" in out
 
 
 # }}} - Tamper ---------------------------------------------------------------
@@ -372,7 +376,7 @@ USAGE_TICK = "_allowance_load; _usage_tick >/dev/null; _zones_load"
 
 
 def usage_state(bt: Bedtime) -> list[str]:
-    """DAY DAY_USED SESSION_USED LAST MARKER BREAK_START BREAK_UNTIL DAILY_HIT"""
+    """DAY DAY_USED SESSION_USED LAST MARKER BREAK_START BREAK_UNTIL DAILY_HIT LOCK_SINCE"""
     return (bt.tmp / "usage.state").read_text().split()
 
 
@@ -398,6 +402,64 @@ def test_usage_sleep_is_a_pause(bt: Bedtime) -> None:
     assert usage_state(bt)[1:3] == ["3600", "3600"]
     bt.lib(USAGE_TICK, epoch("15:30"), "b:0")  # off for 40 min >= break: new session
     assert usage_state(bt)[1:3] == ["3600", "0"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "slept"),
+    [
+        ("a:5:100", "a:5:100", False),
+        ("a:5:100", "a:5:101", False),  # clock read jitter
+        ("a:5:100", "a:6:100", False),  # late COUNT bump after resume: no second wake
+        ("a:5:100", "a:5:3000", True),  # SLEPT already up, COUNT not yet (the resume race)
+        ("a:5:100", "b:0:0", True),  # reboot
+        ("a:5", "a:6", True),  # no SLEPT (old state / no python3): COUNT decides
+        ("a:5", "a:5:100", False),  # upgrade from the 2-field marker
+    ],
+)
+def test_marker_slept(bt: Bedtime, old: str, new: str, slept: bool) -> None:
+    out = bt.lib(f'if _marker_slept "{old}" "{new}"; then echo y; else echo n; fi', epoch("14:30")).strip()
+    assert out == ("y" if slept else "n")
+
+
+def test_usage_resume_race_is_a_pause(bt: Bedtime) -> None:
+    # motoko 2026-12-15: the tick right on resume still saw the old COUNT.
+    set_usage(bt, epoch("19:47"), session_min=76, day_min=76, marker="a:5:100")
+    bt.lib(USAGE_TICK, epoch("15:47", 1), "a:5:72100")
+    assert usage_state(bt)[1:3] == ["0", "0"]  # new day, new session, sleep not counted
+    bt.lib(USAGE_TICK, epoch("15:48", 1), "a:6:72100")  # COUNT catches up: one awake minute
+    assert usage_state(bt)[1:3] == ["60", "60"]
+
+
+LOCKED = "BSS_TEST_LOCKED=1; "
+
+
+def test_usage_locked_screen_is_a_pause(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=60, day_min=60)
+    bt.lib(LOCKED + USAGE_TICK, epoch("14:31"), "a:0")  # first locked tick still counts
+    assert usage_state(bt)[1:3] == ["3660", "3660"]
+    assert usage_state(bt)[8] == str(epoch("14:31"))
+    bt.lib(LOCKED + USAGE_TICK, epoch("14:50"), "a:0")  # locked at both ends: not counted
+    assert usage_state(bt)[1:3] == ["3660", "3660"]
+    bt.lib(USAGE_TICK, epoch("14:51"), "a:0")  # unlocked: counts again, away period over
+    assert usage_state(bt)[1:3] == ["3720", "3720"]
+    assert usage_state(bt)[8] == "0"
+
+
+def test_usage_locked_for_break_starts_new_session(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=100, day_min=100)
+    for hhmm in ("14:31", "15:00"):
+        bt.lib(LOCKED + USAGE_TICK, epoch(hhmm), "a:0")
+    assert usage_state(bt)[2] == str(101 * 60)  # 29 min away: session kept
+    bt.lib(LOCKED + USAGE_TICK, epoch("15:01"), "a:0")
+    assert usage_state(bt)[1:3] == [str(101 * 60), "0"]
+
+
+def test_usage_sleep_and_lock_add_up(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=100, day_min=100)
+    bt.lib(LOCKED + USAGE_TICK, epoch("14:50"), "a:1")  # slept 20 min, woke into the lock
+    assert usage_state(bt)[2] == str(100 * 60)
+    bt.lib(LOCKED + USAGE_TICK, epoch("15:00"), "a:1")  # 30 min away since 14:30
+    assert usage_state(bt)[2] == "0"
 
 
 def test_usage_day_rolls_at_day_reset(bt: Bedtime) -> None:
@@ -450,10 +512,10 @@ def test_nosudo_before_limit_is_stable(bt: Bedtime) -> None:
 @pytest.mark.parametrize(
     ("hhmm", "session_min", "at", "expected"),
     [
-        ("11:50", 0, "12:00", "10 suspend zone 12:00-14:00"),
-        ("11:57", 0, "12:00", "3 suspend zone 12:00-14:00"),
+        ("11:50", 0, "12:00", "10 suspend zone 12:00-13:30"),
+        ("11:57", 0, "12:00", "3 suspend zone 12:00-13:30"),
         ("14:30", 110, "14:40", "10 suspend session limit, then a 30 min break"),
-        ("16:25", 110, "16:30", "5 suspend zone 16:30-18:30"),  # the earlier one wins
+        ("16:25", 110, "16:30", "5 suspend zone 16:30-18:00"),  # the earlier one wins
     ],
 )
 def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, at: str, expected: str) -> None:
@@ -465,20 +527,20 @@ def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, at: str, expected: 
 def test_status_publishes_next_and_action(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _write_status", epoch("11:20"))
     status = (bt.tmp / "status").read_text()
-    assert f"NEXT_AT={epoch('12:00')}\nNEXT_LEVEL=suspend\nNEXT_REASON=zone 12:00-14:00\n" in status
+    assert f"NEXT_AT={epoch('12:00')}\nNEXT_LEVEL=suspend\nNEXT_REASON=zone 12:00-13:30\n" in status
     assert "ACTION=\nACTION_AT=\n" in status
     bt.lib(
         "_allowance_load; _zones_load; STATUS_ACTION=suspend "
-        'STATUS_ACTION_AT=123 STATUS_ACTION_REASON="zone 12:00-14:00"; _write_status',
+        'STATUS_ACTION_AT=123 STATUS_ACTION_REASON="zone 12:00-13:30"; _write_status',
         epoch("12:00"),
     )
     status = (bt.tmp / "status").read_text()
     assert "NEXT_AT=\n" in status  # already inside a suspend zone
-    assert "ACTION=suspend\nACTION_AT=123\nACTION_REASON=zone 12:00-14:00\n" in status
+    assert "ACTION=suspend\nACTION_AT=123\nACTION_REASON=zone 12:00-13:30\n" in status
 
 
 def test_tick_warns_before_suspend(bt: Bedtime) -> None:
-    assert "Warning: suspend in 10 min (zone 12:00-14:00)" in bt.tick(epoch("11:50"))
+    assert "Warning: suspend in 10 min (zone 12:00-13:30)" in bt.tick(epoch("11:50"))
     assert "Warning:" not in bt.tick(epoch("11:51"))
     assert "Warning: suspend in 1 min (zone 22:00-07:00)" in bt.tick(epoch("21:59"))
     assert "Warning:" not in bt.tick(epoch("22:05"))  # already suspending: no countdown
@@ -514,7 +576,7 @@ def test_status_lists_all_zones(bt: Bedtime) -> None:
     result = run_status(bt, "-a")
     assert result.returncode == 0, result.stderr
     assert "Zones today:" in result.stdout
-    for zone in ("12:00-14:00  suspend", "19:00-07:00  nosudo [sudo]", "22:15-07:00  shutdown [night]"):
+    for zone in ("12:00-13:30  suspend", "19:00-07:00  nosudo [sudo]", "22:15-07:00  shutdown [night]"):
         assert zone in result.stdout
 
 
@@ -579,8 +641,8 @@ def ov_status(**values: object) -> dict[str, str]:
         ),
         (ov_status(NEXT_AT=NOW + 60, NEXT_LEVEL="shutdown"), ("Shutdown in 1:00", "Save your work.", True)),
         (
-            ov_status(ACTION="suspend", ACTION_AT=NOW + 150, ACTION_REASON="zone 12:00-14:00"),
-            ("Suspend in 2:30", "Save your work.  (zone 12:00-14:00)", True),
+            ov_status(ACTION="suspend", ACTION_AT=NOW + 150, ACTION_REASON="zone 12:00-13:30"),
+            ("Suspend in 2:30", "Save your work.  (zone 12:00-13:30)", True),
         ),  # grace: urgent at once
         (ov_status(ACTION="suspend", ACTION_AT=NOW - 3), ("Suspend now", "Save your work.", True)),
         (ov_status(ACTION="suspend", ACTION_AT=NOW - 60), None),  # resumed, old grace
@@ -597,7 +659,7 @@ def test_overlay_reads_status_file(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _write_status", epoch("11:55"))
     cd = OVERLAY.countdown(OVERLAY.read_status(bt.tmp / "status"), epoch("11:55"))
     assert cd is not None
-    assert OVERLAY.banner(cd, epoch("11:55")) == ("Suspend in 5:00", "zone 12:00-14:00", False)
+    assert OVERLAY.banner(cd, epoch("11:55")) == ("Suspend in 5:00", "zone 12:00-13:30", False)
 
 
 # }}} - bedtime-overlay ------------------------------------------------------

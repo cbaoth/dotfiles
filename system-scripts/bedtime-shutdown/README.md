@@ -113,12 +113,21 @@ BSS_LIMIT_NOSUDO_BEFORE=15   # sudo denied in the last 15 min before a limit
 BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything suspends
 ```
 
-- **What counts:** all time between two ticks, idle time included. Only time
-  asleep or powered off is a pause: the kernel's suspend counter or the boot id
-  changed. A stopped timer is not a pause: the next tick counts the whole gap.
-- **New session:** after the forced break, or after sleeping / being off for
-  `BSS_SESSION_BREAK` minutes or more (a suspend zone like the lunch break
-  counts). A reboot alone keeps the session and a running break.
+- **What counts:** all time between two ticks, idle time included. A pause is
+  time asleep or powered off and time behind the lock screen. Asleep: the boot
+  id changed, or the slept time since boot (`CLOCK_BOOTTIME` minus
+  `CLOCK_MONOTONIC`, read via `python3`) grew; without python3 the kernel's
+  suspend counter decides, which can lag behind the first tick after a resume.
+  Locked: a gap between two ticks that both saw a `BSS_LOCK_SCREEN_EXE` process
+  (default `/usr/bin/swaylock`, matched by its `/proc` exe) of
+  `BSS_USER_NAME`. A stopped timer is not a pause: the next tick counts the
+  whole gap.
+- **Known gap:** the lock check proves the real lock binary runs as the user,
+  not that it locks the visible session (see `docs/TODO.md`).
+- **New session:** after the forced break, or after being away (asleep, off
+  and locked add up) for `BSS_SESSION_BREAK` minutes or more (a suspend zone
+  like the lunch break counts). A reboot alone keeps the session and a running
+  break.
 - **Reached limits become zones** (`break`, `daily`, and `limit` for the
   nosudo lead-in), so PAM, the root-shell kill, tamper protection, suspend and
   the wake limit treat them like configured zones. `bedtime-status` lists them.
@@ -342,6 +351,7 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 - `BSS_WAKE_LIMIT` / `BSS_WAKE_LIMIT_MINUTES`: That many wakes (any source, reboots included) within that many minutes of the same suspend zone power the machine off without grace (defaults: `0` = off / 15). Wakes are detected via the kernel's suspend counter (`/sys/power/suspend_stats/success`) plus the boot id, so a failed suspend does not count. Verified with `suspend` only; plain `hibernate` may not update that counter, so wakes might not be counted there.
 
 - `BSS_SESSION_MAX` / `BSS_SESSION_BREAK` / `BSS_SESSION_LEVEL`: Session limit in minutes of use (0 = off), the forced break after it, and the break's level (defaults: 0 / 30 / `suspend`). See *Usage limits* at the top.
+- `BSS_LOCK_SCREEN_EXE`: Lock screen binary; time behind it is not use (default: `/usr/bin/swaylock`, `""` = locked time counts).
 
 - `BSS_DAILY_MAX` / `BSS_DAILY_LEVEL`: Daily limit in minutes of use (0 = off) and the level until the next `BSS_DAY_RESET` (defaults: 0 / `suspend`).
 
