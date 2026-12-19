@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# Convert videos (or animations) to animated GIF and/or WebP with ffmpeg.
+
+# src: http://blog.pkh.me/p/21-high-quality-gif-with-ffmpeg.html
+# replaces the former, untracked togif.sh (GIF only)
+
+set -o pipefail
+set -o nounset
+
+# Logging
+p_msg() { printf '%s\n' "$*"; }
+p_err() { printf '\033[31mERROR\033[0m: %s\n' "$*" >&2; }
+
+# constants
+declare -r SELF="${0##*/}"
+declare -ri DEFAULT_FPS=15
+declare -ri DEFAULT_RES=520
+declare -ri DEFAULT_QUALITY=80
+declare -ri DEFAULT_EFFORT=4
+declare -r DEFAULT_DITHER="floyd_steinberg"
+
+usage() {
+  cat <<EOF
+Usage: ${SELF} [options] INFILE...
+
+Convert videos (or animated images) to animated GIF and/or WebP via ffmpeg.
+Existing output files are skipped unless -y is given.
+
+Options:
+  -F, --format LIST  Output formats, comma separated: gif, webp (default: gif)
+                     Both at once: -F gif,webp
+  -f, --fps N        Frames per second (default: ${DEFAULT_FPS})
+  -r  MAX            Limit width and height to MAX px, no upscaling
+                     (default: ${DEFAULT_RES}, i.e. the longest edge)
+  -rw WIDTH          Limit width only (height unlimited unless -rh is given)
+  -rh HEIGHT         Limit height only (width unlimited unless -rw is given)
+  -q, --quality N    WebP quality 0-100, higher is better (default: ${DEFAULT_QUALITY})
+  -e, --effort N     WebP: encoder effort 0-6 (default: ${DEFAULT_EFFORT}); 6 is ~20x slower than 4
+                     for ~2% smaller files, 0-2 are faster but larger
+  -l, --lossless     WebP: lossless (large files, ignores -q)
+  -d MODE            GIF dither mode (default: 3)
+                       0: none (smallest)      1: sierra2 (ffmpeg default)
+                       2: sierra2_4a (fast)    3: floyd_steinberg
+                       4-6: bayer, scale 1-3
+  -p                 GIF palette from moving parts (stats_mode=diff) instead
+                     of the whole image
+  -de                Deinterlace (yadif)
+  -ss TIME           Start offset (ffmpeg -ss)
+  -t  DURATION       Maximum duration (ffmpeg -t)
+  -s  SUFFIX         Append SUFFIX to the output file name (before the extension)
+  -od DIR            Output directory (default: next to the input file)
+  -y, --yes          Overwrite existing output files
+  -n, --dry-run      Print the ffmpeg commands, do not run them
+  -v, --verbose      Print the ffmpeg commands
+  -h, --help         This help
+
+Examples:
+  # mp4 -> gif, longest edge 320 px, 10 fps
+  ${SELF} -r 320 -f 10 vid.mp4
+
+  # both formats for every mp4 in the directory (skips existing files)
+  ${SELF} -F gif,webp *.mp4
+
+  # lossy webp, quality 70, first 5 seconds only
+  ${SELF} -F webp -q 70 -t 5 vid.mp4
+EOF
+}
+
+# {{{ = ARGUMENTS ============================================================
+declare formats="gif" suffix="" outdir=""
+declare -i fps="${DEFAULT_FPS}" quality="${DEFAULT_QUALITY}" effort="${DEFAULT_EFFORT}"
+declare -i lossless=0 deinterlace=0 overwrite=0 dry_run=0 verbose=0
+declare width="" height="" dither="${DEFAULT_DITHER}" stats_mode=""
+declare -a in_opts=() infiles=()
+
+need_val() { [[ -n "${2:-}" ]] || { p_err "option $1 requires a value"; exit 1; }; }
+
+while (( $# > 0 )); do
+  case "$1" in
+    -F|--format)  need_val "$@"; formats="${2,,}"; shift 2 ;;
+    -f|--fps)     need_val "$@"; fps="$2"; shift 2 ;;
+    -r)           need_val "$@"; width="$2"; height="$2"; shift 2 ;;
+    -rw)          need_val "$@"; width="$2"; shift 2 ;;
+    -rh)          need_val "$@"; height="$2"; shift 2 ;;
+    -q|--quality) need_val "$@"; quality="$2"; shift 2 ;;
+    -e|--effort)  need_val "$@"; effort="$2"; shift 2 ;;
+    -l|--lossless) lossless=1; shift ;;
+    -d)
+      need_val "$@"
+      case "$2" in
+        0) dither="none" ;;
+        1) dither="sierra2" ;;
+        2) dither="sierra2_4a" ;;
+        3) dither="floyd_steinberg" ;;
+        4) dither="bayer:bayer_scale=1" ;;
+        5) dither="bayer:bayer_scale=2" ;;
+        6) dither="bayer:bayer_scale=3" ;;
+        *) p_err "unknown dither mode: $2"; exit 1 ;;
+      esac
+      shift 2 ;;
+    -p)           stats_mode="diff"; shift ;;
+    -de)          deinterlace=1; shift ;;
+    -ss)          need_val "$@"; in_opts+=(-ss "$2"); shift 2 ;;
+    -t)           need_val "$@"; in_opts+=(-t "$2"); shift 2 ;;
+    -s)           need_val "$@"; suffix="$2"; shift 2 ;;
+    -od)          need_val "$@"; outdir="${2%/}"; shift 2 ;;
+    -y|--yes)     overwrite=1; shift ;;
+    -n|--dry-run) dry_run=1; shift ;;
+    -v|--verbose) verbose=1; shift ;;
+    -h|--help)    usage; exit 0 ;;
+    --)           shift; infiles+=("$@"); break ;;
+    -*)           p_err "unknown option: $1"; usage >&2; exit 1 ;;
+    *)            infiles+=("$1"); shift ;;
+  esac
+done
+
+if (( ${#infiles[@]} == 0 )); then usage >&2; exit 1; fi
+
+declare -a fmt_list=()
+IFS=',' read -r -a fmt_list <<< "${formats}"
+for fmt in "${fmt_list[@]}"; do
+  [[ "${fmt}" == gif || "${fmt}" == webp ]] || { p_err "unknown format: ${fmt}"; exit 1; }
+done
+
+# no size option given: limit both edges to the default
+if [[ -z "${width}${height}" ]]; then width="${DEFAULT_RES}"; height="${DEFAULT_RES}"; fi
+# }}} = ARGUMENTS ============================================================
+
+# {{{ = FILTERS ==============================================================
+# unset limit -> iw/ih (no limit); never upscale; keep aspect ratio
+declare -r SCALE="scale=w=min(iw\\,${width:-iw}):h=min(ih\\,${height:-ih}):force_original_aspect_ratio=decrease:flags=lanczos"
+declare base_filters="fps=${fps},${SCALE}"
+(( deinterlace )) && base_filters="yadif,${base_filters}"
+declare -r BASE_FILTERS="${base_filters}"
+unset base_filters
+# }}} = FILTERS ==============================================================
+
+# {{{ = TRAPS ================================================================
+# ffmpeg handles SIGINT itself and exits "gracefully", so the shell would
+# otherwise carry on with the next file. Trap INT/TERM and exit explicitly;
+# the EXIT trap removes the palette and the half-written output file.
+declare CUR_OUT="" CUR_PAL="" CUR_PID=""
+cleanup() {
+  [[ -z "${CUR_PID}" ]] || kill -KILL "${CUR_PID}" 2> /dev/null
+  [[ -z "${CUR_PAL}" ]] || rm -f -- "${CUR_PAL}"
+  [[ -z "${CUR_OUT}" ]] || rm -f -- "${CUR_OUT}"
+}
+trap cleanup EXIT
+trap 'printf "\nINTERRUPT\n" >&2; exit 130' INT
+trap 'printf "\nTERMINATED\n" >&2; exit 143' TERM
+# }}} = TRAPS ================================================================
+
+# {{{ = FUNCTIONS ============================================================
+# run an ffmpeg command (or just print it)
+run() {
+  if (( dry_run || verbose )); then printf '$'; printf ' %q' "$@"; printf '\n'; fi
+  (( dry_run )) && return 0
+  # background + wait: the INT/TERM trap fires at once and can kill ffmpeg
+  # (libwebp_anim only encodes on shutdown, so ffmpeg's own graceful stop
+  # on SIGINT would run the entire encode first)
+  "$@" < /dev/null &
+  CUR_PID=$!
+  local rc=0
+  wait "${CUR_PID}" || rc=$?
+  CUR_PID=""
+  return "${rc}"
+}
+
+# to_gif INFILE OUTFILE: two-pass (palettegen + paletteuse)
+to_gif() {
+  local -r in="$1" out="$2"
+  local palette; palette="$(mktemp --suffix=.png "${TMPDIR:-/tmp}/${SELF}-XXXXXX")" || return 1
+  CUR_PAL="${palette}"
+  local pal_filter="${BASE_FILTERS},palettegen"
+  [[ -n "${stats_mode}" ]] && pal_filter+="=stats_mode=${stats_mode}"
+  local use_filter="[0:v]${BASE_FILTERS}[x];[x][1:v]paletteuse=dither=${dither}"
+  local rc=0
+  run ffmpeg -v warning -y "${in_opts[@]}" -i "${in}" -vf "${pal_filter}" \
+      -frames:v 1 -update 1 "${palette}" \
+    && run ffmpeg -v warning -y "${in_opts[@]}" -i "${in}" -i "${palette}" \
+      -lavfi "${use_filter}" -loop 0 "${out}" || rc=$?
+  rm -f "${palette}"; CUR_PAL=""
+  return "${rc}"
+}
+
+# to_webp INFILE OUTFILE: single pass, libwebp_anim
+to_webp() {
+  local -r in="$1" out="$2"
+  local -a q_opts=(-lossless 0 -quality "${quality}")
+  (( lossless )) && q_opts=(-lossless 1)
+  run ffmpeg -v warning -y "${in_opts[@]}" -i "${in}" -vf "${BASE_FILTERS}" \
+    -c:v libwebp_anim "${q_opts[@]}" -compression_level "${effort}" -loop 0 -an "${out}"
+}
+# }}} = FUNCTIONS ============================================================
+
+main() {
+  command -v ffmpeg > /dev/null 2>&1 || { p_err "ffmpeg not found"; exit 1; }
+  [[ -z "${outdir}" ]] || { (( dry_run )) || mkdir -p "${outdir}"; }
+
+  local in out fmt rc=0
+  for in in "${infiles[@]}"; do
+    if [[ ! -f "${in}" ]]; then p_err "not a file: ${in}"; rc=1; continue; fi
+    for fmt in "${fmt_list[@]}"; do
+      out="${in%.*}${suffix}.${fmt}"
+      [[ -z "${outdir}" ]] || out="${outdir}/${out##*/}"
+      if [[ -e "${out}" ]] && (( ! overwrite )); then
+        p_msg "File exists, skipping: ${out}"
+        continue
+      fi
+      p_msg "Converting '${in}' to '${out}'"
+      CUR_OUT="${out}"
+      if ! "to_${fmt}" "${in}" "${out}"; then
+        p_err "conversion failed: ${in} -> ${out}"
+        rc=1
+      else
+        CUR_OUT=""
+      fi
+      # on failure CUR_OUT stays set; remove the partial file now
+      cleanup; CUR_OUT=""
+    done
+  done
+  return "${rc}"
+}
+
+main
+exit $?
