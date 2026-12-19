@@ -197,6 +197,32 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
   - CONSIDER: add the two `ollama pull`s (TranslateGemma, Qwen3.6-35B-A3B for
     `-F`) to `39-ollama`, so a fresh motoko setup has them.
 
+- [ ] [M] Generic audio converter (replaces the removed `tomp3.sh` / `tomp3all.sh`,
+  which needed the no longer installed `mplayer`): one `bin/` script, e.g.
+  `toaudio`, built on `ffmpeg`. Same approach as `bin/toanim` (several output
+  formats per run, skip existing outputs, INT/TERM trap that stops the file
+  loop, parallel batch mode).
+  - Formats: mp3 (`libmp3lame`), opus (the primary modern target), maybe
+    vorbis/`.ogg` (low priority, opus supersedes it).
+  - Keep the old quality presets `hq|mq|lq|speech`, mapped to per-codec
+    settings (old lame values: `-V2` / `-V4` / `-V6`, speech = mono 22.05 kHz).
+  - Overlaps with the `~/bin` audit below (`mp32ogg.sh`, `ogg2mp3.sh`,
+    `cd2ogg.sh`, ...); do that review first or together.
+- [ ] [L] Audit untracked scripts in `~/bin` (shell and Python) on all hosts.
+  Start with saito: it has the oldest home directory, the other hosts were
+  reinstalled within the last 12 months and may hold files restored from a
+  backup without review. Per script decide:
+  - still useful and working: add it to the repo (`bin/`, style guides apply)
+    if it fits, or leave it local only
+  - obsolete or broken: delete it (review before archiving or committing: the
+    repo is public and old scripts may carry personal data or hardcoded paths)
+  - Method: list non-symlink files in `~/bin` (`find ~/bin -maxdepth 1 -type f`),
+    check the required tools with `command -v`, run `--help` only if safe.
+  - Known leftovers on motoko: `oggcrop.sh`, `cd2ogg.sh`, `mp32ogg.sh`,
+    `mp3record.sh`, `ogg2mp3.sh`
+  - Already handled: `togif.sh`, `todivx.sh`, `tokentool`, `tomp3*.sh`,
+    `tomp4.sh` (removed 2026-12-19, never committed)
+
 ## General Output
 
 - [ ] [S] Consolidate output text formatting if gaps remain
