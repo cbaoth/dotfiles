@@ -16,8 +16,10 @@ alias comfyui="comfy launch"  # launch comfy UI
 
 # {{{ - NETWORK --------------------------------------------------------------
 # reload the Wi-Fi driver when the card is dead after resume (ath12k bug, see
-# docs/troubleshooting/ath12k-resume-failure.md)
-alias wifi-driver-reload='sudo modprobe -r ath12k_wifi7 ath12k && sudo modprobe ath12k_wifi7'
+# docs/troubleshooting/ath12k-resume-failure.md). Compacts memory before the
+# load: the driver needs 1 MiB contiguous buffers, which fail (-12) when memory
+# is fragmented after days of uptime.
+alias wifi-driver-reload='sudo modprobe -r ath12k_wifi7 ath12k; sudo sh -c "echo 1 > /proc/sys/vm/compact_memory" && sudo modprobe ath12k_wifi7'
 # }}} - NETWORK --------------------------------------------------------------
 
 # {{{ - MOUNT ----------------------------------------------------------------

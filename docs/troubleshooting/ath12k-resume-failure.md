@@ -3,9 +3,9 @@ title: Wi-Fi (ath12k) gone after suspend or after a crash (motoko)
 hosts: [motoko]
 status: workaround
 tags: [wifi, ath12k, qualcomm, suspend, resume, cold-boot, pcie, kernel]
-updated: 2026-12-09
+updated: 2026-12-27
 automated_by: setup/modules/57-wifi-resume.sh
-revisit: 2026-12-01
+revisit: 2027-01-31
 ---
 
 # Wi-Fi (ath12k) gone after suspend or after a crash
@@ -17,7 +17,7 @@ The filename keeps the original (resume) scope because the setup module,
 
 | Mode | Symptom | Covered by |
 | ---- | ------- | ---------- |
-| **A. After suspend** | Interface exists but is unusable (`-108`) | sleep hook (workaround, unconfirmed) |
+| **A. After suspend** | Interface exists but is unusable (`-108`) | `ath12k-sleep.service` (workaround, unconfirmed) |
 | **B. After a hard crash** | Card absent from the PCIe bus on every boot | power drain only (below) |
 
 ## Mode B: card missing after a crash (2026-11-18)
@@ -76,7 +76,7 @@ it: `0e:00.0` present. Whether it changes either mode is open.
 
 ## Mode A: after suspend (2026-10-20)
 
-**Verdict: workaround, unconfirmed.** A system-sleep hook unloads the driver
+**Verdict: workaround, unconfirmed.** A unit pulled in by `sleep.target` unloads the driver
 before sleep and loads it after resume. Whether that stops the failure is only
 known after weeks of normal use — it cannot be reproduced on demand.
 
@@ -117,19 +117,51 @@ known ath12k class of bug; not confirmed fixed in this kernel.
 
 ### Workaround
 
-`/etc/systemd/system-sleep/50-ath12k-reload`: `pre` → `modprobe -r ath12k_wifi7
-ath12k`, `post` → `modprobe ath12k_wifi7`. Cost: a second or two without
-Wi-Fi after each resume. Deployed by `setup/modules/57-wifi-resume.sh`
-(needs sudo, so staged via `ccrun`).
+`ath12k-sleep.service` (`WantedBy=sleep.target`, `StopWhenUnneeded=yes`) runs
+`/usr/local/sbin/ath12k-sleep pre` before sleep (`modprobe -r ath12k_wifi7
+ath12k`) and `post` when `sleep.target` stops after resume: compact memory,
+`modprobe ath12k_wifi7`, wait up to 10 s for the interface, one retry. Every
+outcome is logged under `-t ath12k-sleep`. Cost: a few seconds without Wi-Fi
+after each resume. Deployed by `setup/modules/57-wifi-resume.sh` (needs sudo,
+so staged via `ccrun`); it also removes the old hook below.
 
-Manual recovery without the hook (or if it fails): `wifi-driver-reload`
-(alias, motoko only, `lib/aliases-motoko.sh`).
+Manual recovery (or if the unit fails): `wifi-driver-reload` (alias, motoko
+only, `lib/aliases-motoko.sh`; compacts memory before loading).
+
+### 2026-12-19: the old hook never ran; -12 on crash recovery
+
+Until 2026-12-27 the workaround was a hook in
+`/etc/systemd/system-sleep/50-ath12k-reload`. It never took effect: on every
+resume across the last 4 boots (back to 2026-12-03) `ath12k` printed its
+`chip_id` *before* `PM: suspend exit`, i.e. the still-loaded driver resumed in
+place; a reload from the hook would log after it. The hook also never logged.
+`systemd-suspend.service(8)` on this host (systemd 261) names only
+`/usr/lib/systemd/system-sleep/` (not confirmed in the source that `/etc` is
+ignored), so the hook was replaced by a unit, which the man page recommends
+anyway.
+
+2026-12-19 20:09 resume after 3.5 h of suspend (uptime ~4 days, ~37 GB anon in
+use): the firmware needed crash recovery, and its re-init failed:
+
+```
+kworker/u128:0: page allocation failure: order:8, mode:0x40c00(GFP_NOIO|__GFP_COMP)
+ ... ath12k_dp_setup ... ath12k_core_restart [ath12k]
+ath12k_wifi7_pci 0000:0e:00.0: failed to init DP: -12
+ath12k_wifi7_pci 0000:0e:00.0: failed to reconfigure driver on crash recovery
+ath12k_wifi7_pci 0000:0e:00.0: failed to resume core: -110
+```
+
+Then the known `-108` loop; wpa_supplicant could not bring `wlp14s0` up
+(`Cannot send after transport endpoint shutdown`) and NetworkManager gave up
+after 5 tries. NordVPN only failed for lack of a route; restarting `nordvpnd`
+does not help, a driver reload or reboot does. The order-8 (1 MiB contiguous)
+allocation is why the unit and the alias compact memory first.
 
 ### If it comes back
 
-1. Check the hook ran: `journalctl -b -t ath12k-sleep` (only logs on failure) and
+1. Check the unit ran: `journalctl -b -t ath12k-sleep` (logs every pre/post) and
    `journalctl -b -k | grep ath12k` around the resume.
 2. If the card dies even with a fresh load, try `pcie_aspm=off` on the kernel
    command line (untested here), then a newer kernel/`linux-firmware`.
-3. Cold-boot failures (no Wi-Fi after power-up) are Mode B; the hook does not
+3. Cold-boot failures (no Wi-Fi after power-up) are Mode B; the unit does not
    touch them.
