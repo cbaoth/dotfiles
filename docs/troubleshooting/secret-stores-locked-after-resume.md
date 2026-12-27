@@ -3,7 +3,7 @@ title: Secret stores stay locked and silent after resume (keyring, KeePassXC)
 hosts: [motoko]
 status: workaround
 tags: [keyring, keepassxc, secrets, suspend, dbus, sway, swayidle, apparmor, flatpak]
-updated: 2026-10-20
+updated: 2026-12-27
 ---
 
 # Secret stores stay locked and silent after resume
@@ -468,3 +468,35 @@ suspend/resume both raised the `Default keyring` prompt.
 KeePassXC: the earlier "miss" above did not recur; prompts appeared on every
 resume and after a reboot on 2026-10-20. The `ssh-add -l` lock inference was
 not a problem.
+
+## 2026-12-27: a key file in ~/.ssh broke both agent checks
+
+Symptom: after unlocking sway, KeePassXC's unlock form was on screen, often
+tiled (e.g. as a new tab in a tabbed container) instead of floating, sticky and
+top-right.
+
+**Cause (confirmed from the logs):** both scripts read "KeePassXC holds keys"
+from `ssh-add -l` exiting 0. gcr-ssh-agent also lists the key files it finds in
+`~/.ssh`, and one such key exists since 2026-10-19. So the check was always
+true:
+
+- `lock-secrets` saw "keys still in the agent after the lock" on 92 of 114
+  locks and restarted KeePassXC every time (each run flushed exactly
+  `1 identities`: the file key; KeePassXC's own keys were gone as they should
+  be).
+- `unlock-secrets` logged "agent has identities, assuming unlocked" 103 times
+  and raised KeePassXC only 19 times.
+
+The window seen after unlock was therefore the instance `lock-secrets` had
+restarted *before* sleep (16:33:04 on 2026-12-19, the second the suspend
+began), not one raised by the after-resume waiter. It maps while swaylock is
+up and the outputs go away; that this is what leaves it tiled is plausible but
+unconfirmed.
+
+**Fix:** `kpxc_agent_key_count` (in both scripts, kept identical) counts only
+agent identities with no matching `~/.ssh/*.pub`. Tested 2026-12-27: 2 with
+the database unlocked (the file key left out), 0 against an empty agent and
+with no agent. Not yet verified across a real lock/suspend: next time, check
+that `~/.local/state/lock-secrets.log` no longer says "restarting it" and that
+`unlock-secrets.log` says "raised". Caveat: a key kept both in KeePassXC and as
+a file in `~/.ssh` is not counted.
