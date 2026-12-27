@@ -500,3 +500,40 @@ with no agent. Not yet verified across a real lock/suspend: next time, check
 that `~/.local/state/lock-secrets.log` no longer says "restarting it" and that
 `unlock-secrets.log` says "raised". Caveat: a key kept both in KeePassXC and as
 a file in `~/.ssh` is not counted.
+
+### Same day, later: the lock still restarted KeePassXC
+
+First real suspend with the fix (15:16): `unlock-secrets` raised KeePassXC as
+it should, but `lock-secrets` still restarted it. This time KeePassXC's own 2
+keys were in the agent 3 s after the lock. So the restarts are not *only* the
+key file: the claim above that "KeePassXC's own keys were gone" on those 92
+locks is unproven.
+
+Probes (counts only; gcr socket and the ssh-agent behind it at
+`/run/user/1000/gcr/.ssh`), database unlocked, `lockAllDatabases` over D-Bus:
+
+| Setup | KeePassXC's keys after the lock |
+| ----- | ------------------------------- |
+| from a terminal | gone at the first poll (0.1 s), in both sockets |
+| screen locked by `sway-lock` 2 s before | gone at the first poll |
+
+So neither the D-Bus call nor swaylock keeps them. Same `SSH_AUTH_SOCK` in
+swayidle, terminal and the systemd user environment.
+
+**The 15:16 case is the known reload bug (see 2026-10-13):**
+
+| Time | Event |
+| ---- | ----- |
+| 12-21 12:02 | lock before suspend restarts KeePassXC; machine asleep 6 days |
+| 12-27 ~14:41 | resume, database unlocked |
+| 12-27 14:41:42 | Nextcloud client catches up, replaces `private.kdbx` with the server copy from 12-22 (log: `PropagateDownloadFile`, 1869810 -> 1870530 bytes) |
+| 12-27 15:16 | lock: keys stay, restart (the intended remedy) |
+
+The file's mtime stayed 12-22 (the client sets the server's mtime); only the
+ctime (14:41:43) shows the local write. The Nextcloud logs go back to 12-21
+only, so the older restarts cannot be checked the same way.
+
+**Now logged:** on every stale-keys restart `lock-secrets` adds a line with the
+KeePassXC process start time and, per open database, whether its ctime is
+after it (`kpxc_reload_evidence`). "changed" = sync reload (or a save from
+KeePassXC itself); "unchanged" = a new failure mode, investigate.
