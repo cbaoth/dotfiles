@@ -1,0 +1,67 @@
+# Profile 'termux': native Termux on Android, shell, editor, git and CLI tools.
+#
+# One glob per line, relative to the repo root; '*' also matches '/'.
+# Default-deny: a phone has no desktop, systemd or sudo. A new file reaches a
+# Termux clone only when it matches here.
+# See docs/linking-system.md (Profiles) and docs/setup/termux.md.
+
+# {{{ - Shell core -----------------------------------------------------------
+home/.zshenv
+home/.zshrc
+home/.zlogout
+home/.common_env
+home/.common_rc
+home/.aliases
+home/.bashrc
+home/.bash_profile
+home/.bash_logout
+home/.hushlogin
+home/.lessfilter
+home/.tmux.conf
+home/.tmux/*
+home/.config/starship.toml
+home/.config/htop/htoprc
+home/.config/shellcheckrc
+# host and OS files are only sourced on their own host/OS
+home/.zsh.d/*
+# }}} - Shell core -----------------------------------------------------------
+
+# {{{ - Git & editor ---------------------------------------------------------
+home/.gitconfig
+home/.config/git/*
+home/.vimrc
+home/.config/nvim/*
+# HOME_LINKS (.emacs.d -> .config/emacs) needs the target itself listed
+home/.config/emacs
+home/.config/emacs/*
+# }}} - Git & editor ---------------------------------------------------------
+
+# {{{ - Tools ----------------------------------------------------------------
+home/.config/aria2/aria2.conf
+home/.config/yt-dlp/*
+# }}} - Tools ----------------------------------------------------------------
+
+# {{{ - Agent config ---------------------------------------------------------
+home/.claude/*
+home/.copilot/*
+# }}} - Agent config ---------------------------------------------------------
+
+# {{{ - Libraries ------------------------------------------------------------
+lib/commons.sh
+lib/functions.sh
+lib/aliases-linux.sh
+# }}} - Libraries ------------------------------------------------------------
+
+# {{{ - Tools in bin/ --------------------------------------------------------
+bin/system-setup
+bin/net-info
+bin/mv-merge
+bin/diff-ini
+bin/colorize-text
+bin/date-range
+bin/aria2c-d
+bin/wget-p
+bin/git-fix-chmod
+bin/git-push-token
+bin/urlcoder
+# }}} - Tools in bin/ --------------------------------------------------------

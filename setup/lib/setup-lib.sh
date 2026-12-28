@@ -186,6 +186,9 @@ st::read_list() {
 
 # {{{ = APT ==================================================================
 
+# Privilege prefix for apt: Termux has no sudo, its prefix is owned by the user.
+declare -a ST_SUDO=(sudo)
+
 # Real packages that provide a given virtual package name (empty if not virtual).
 st::apt_providers() {
   apt-cache showpkg "$1" 2>/dev/null \
@@ -273,7 +276,7 @@ st::apt_install_opts() {
   fi
 
   st::run "install ${#missing[@]} apt package(s): ${missing[*]}" -- \
-    sudo apt-get install -y "${apt_opt}" "${missing[@]}"
+    "${ST_SUDO[@]}" apt-get install -y "${apt_opt}" "${missing[@]}"
 }
 
 # The default: no Recommends. Package lists here are meant to be explicit about
@@ -322,7 +325,7 @@ st::apt_remove() {
   fi
 
   st::run "remove ${#present[@]} obsolete apt package(s): ${present[*]}" -- \
-    sudo apt-get remove -y "${present[@]}"
+    "${ST_SUDO[@]}" apt-get remove -y "${present[@]}"
 }
 
 # Remove every package named in a setup/packages/<name>.list
@@ -369,8 +372,11 @@ st::apt_update() {
   (( ST_APT_UPDATED && ! force )) && return 0
   ST_APT_UPDATED=1
 
-  local -r stamp="/var/lib/apt/periodic/update-success-stamp"
-  local -r lists="/var/lib/apt/lists"
+  # Termux keeps the apt state below $PREFIX.
+  local root=""
+  if st::is_termux; then root="${PREFIX:-/data/data/com.termux/files/usr}"; fi
+  local -r stamp="${root}/var/lib/apt/periodic/update-success-stamp"
+  local -r lists="${root}/var/lib/apt/lists"
   local -i age=999999
   local -r newest="${stamp}"
   # No package index at all means stale, whatever the mtimes say. Container
@@ -402,7 +408,7 @@ st::apt_update() {
   # install after it acting on a stale index.
   st::skip "refreshing apt cache (${why})"
   local -i rc=0
-  sudo apt-get update || rc=$?
+  "${ST_SUDO[@]}" apt-get update || rc=$?
   if (( rc != 0 )); then
     (( ST_FAILED++ ))
     st::err "failed (exit ${rc}): apt cache refresh"
@@ -569,11 +575,13 @@ st::is_proot() {
 }
 
 # Are we in Termux itself? Its own apt repos and package names, no sudo, no
-# /etc/os-release: none of the modules apply. Same test as IS_TERMUX.
+# /etc/os-release: only modules that list the 'termux' profile apply. No
+# 'uname -r' test: many vendor kernels do not say "android". Same test as
+# IS_TERMUX.
 st::is_termux() {
-  [[ "$(uname -r)" == *android* && ! -f /etc/os-release \
-     && -d /data/data/com.termux/files/usr/bin ]]
+  [[ ! -f /etc/os-release && -d /data/data/com.termux/files/usr/bin ]]
 }
+if st::is_termux; then ST_SUDO=(); fi
 
 # Is a graphical session running? Only a hint for --profile auto: it is false
 # on a desktop reached via TTY/SSH. Installed packages (gnome-shell used to be
@@ -596,6 +604,8 @@ st::guess_profile() {
   listed="$(st::host_profile)"
   if [[ -n "${listed}" ]]; then
     printf '%s' "${listed}"
+  elif st::is_termux; then
+    printf 'termux'
   elif st::is_container; then
     printf 'container'
   elif st::is_proot; then

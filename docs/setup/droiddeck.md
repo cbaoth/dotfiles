@@ -80,7 +80,8 @@ that need neither systemd nor real kernel access: apt base + locale, XDG dirs,
 fonts, browser repos, and the per-user tool installers (ffmpeg, fnm, yt-dlp,
 uv, Claude Code, Copilot CLI). Not included: nix, docker, tailscale,
 sysctl, power, console, release upgrades, vicinae (systemd user service), and
-flatpak apps (see Browsers). Termux is refused outright: own repos, no sudo.
+flatpak apps (see Browsers). Native Termux has its own profile, see
+[termux.md](termux.md).
 
 **snapd is removed first.** The image ships `snapd`, KDE's updater upgrades
 it, and its postinst fails under PRoot (`Invalid file 'setcap'`). Left

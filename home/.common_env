@@ -119,7 +119,9 @@ else # No PC (x68 architecture)
   IS_ANDROID=false
   IS_TERMUX=false
   IS_PROOT=false
-  if [[ $(uname -r) = *android* ]]; then
+  # The Termux test is there because many vendor kernels do not say "android".
+  if [[ $(uname -r) = *android* \
+        || ( ! -f /etc/os-release && -d /data/data/com.termux/files/usr/bin ) ]]; then
     IS_ANDROID=true
     # A distro rootfs has /etc/os-release (and apt, glibc, /usr); Termux has
     # none of these, its userland lives under $PREFIX. Checked first: the

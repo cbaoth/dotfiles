@@ -1,0 +1,66 @@
+# Termux (native Android) base packages. Termux has its own repos and names, so
+# base.list does not apply. Names checked against termux-main (2026-12).
+# One package per line. Blank lines and # comments ignored.
+# Installed by: setup/modules/00-termux-base.sh
+# Docs:         docs/setup/termux.md
+
+# Shell & editors
+zsh
+vim
+neovim
+
+# Terminal multiplexing & monitoring
+tmux
+htop
+
+# Network & transfer
+openssh
+wget
+curl
+aria2
+rsync
+
+# Version control
+git
+git-lfs
+gh
+
+# Keys & certificates
+gnupg
+ca-certificates
+
+# Pagers, search, data
+less
+bat
+multitail
+fd
+fzf
+ripgrep
+jq
+gawk
+parallel
+file
+lsof
+
+# Archives
+unzip
+zip
+7zip
+
+# Python & development
+python
+python-pip
+shellcheck
+shfmt
+gdu
+rmlint
+
+# Basics that a Termux bootstrap does not necessarily have
+coreutils
+findutils
+# hostname (tools/link.sh, bin/system-setup)
+inetutils
+# tput (setup-lib colours)
+ncurses-utils
+# termux-* commands; they need the Termux:API app to do anything
+termux-api

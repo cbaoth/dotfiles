@@ -163,7 +163,7 @@ declare -a NOTICES=()
 # Is this host listed in setup/hosts.list, i.e. one of the machines this repo
 # is made for?
 is_known_host() {
-  awk -v host="$(hostname -s)" \
+  awk -v host="$(hostname -s 2>/dev/null || uname -n)" \
     '!/^[[:space:]]*(#|$)/ && $1 == host { found = 1 } END { exit !found }' \
     "${REPO_ROOT}/setup/hosts.list" 2>/dev/null
 }

@@ -319,8 +319,10 @@ first), so `*` plus a few `!` lines is "everything but".
 - **`proot`** is for an Android distro rootfs (DroidDeck, proot-distro):
   everything except the desktop integration the vendor session owns
   (`mimeapps.list`, GTK settings, `portals.conf`). See
-  [`docs/setup/droiddeck.md`](setup/droiddeck.md). Termux itself needs no
-  profile of its own: `full` is harmless there, `system-setup` refuses to run.
+  [`docs/setup/droiddeck.md`](setup/droiddeck.md).
+- **`termux`** is for native Termux (no distro rootfs): default-deny like
+  `work`, with shell, editor, git, CLI tools and agent config. See
+  [`docs/setup/termux.md`](setup/termux.md).
 - `LINK_DIRS` and `HOME_LINKS` entries apply only when their directory is
   listed itself (`home/.config/vicinae`; for `HOME_LINKS` the target, e.g.
   `home/.config/emacs`).

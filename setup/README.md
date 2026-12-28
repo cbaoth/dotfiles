@@ -18,8 +18,13 @@ Profiles: `desktop`, `server`, `wsl`, `container` (devcontainers, see
 in a PRoot on Android, no systemd, see
 [docs/setup/droiddeck.md](../docs/setup/droiddeck.md)). `auto` takes the
 host's entry in `hosts.list`, else detects container → PRoot → WSL →
-graphical session (desktop) → server. Naming modules explicitly overrides the
-profile filter. Termux is refused: it has apt, but not Ubuntu's packages.
+graphical session (desktop) → server, with Termux
+detected before the container test. Naming modules explicitly overrides the
+profile filter.
+
+Termux (profile `termux`, see [docs/setup/termux.md](../docs/setup/termux.md))
+has apt, but not Ubuntu's packages and no sudo: only modules that name `termux`
+run there.
 
 ## The one rule
 
