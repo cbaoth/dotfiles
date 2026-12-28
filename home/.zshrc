@@ -404,6 +404,7 @@ autoload -Uz zargs
 # version on every host, updated with the other plugins via `zplugup`.
 # `starship init zsh` is rendered to a file at install/update time and sourced
 # from there, so startup doesn't fork starship just to print its init code.
+# Termux is the exception: its own package, updated with 'pkg upgrade'.
 # The prompt must load immediately (never turbo), else it isn't the prompt.
 #
 # Skipped on the stock kernel console (TERM=linux): its bitmap font has no
@@ -417,11 +418,17 @@ if [[ "${CB_PLAIN_TERM:-}" == 1 || "${TERM}" == linux ]] \
    || [[ -n "${TMUX:-}" && "$(tmux display-message -p '#{client_termname}' 2>/dev/null)" == linux ]]; then
   _cb_plain_term=true
 fi
-if $IS_ZINIT && ! $_cb_plain_term; then
-  zinit ice as"command" from"gh-r" \
-    atclone"./starship init zsh > init.zsh; ./starship completions zsh > _starship" \
-    atpull"%atclone" src"init.zsh"
-  zinit light starship/starship
+if ! $_cb_plain_term; then
+  if ${IS_TERMUX:-false}; then
+    # The GitHub release binary does not run on Android ("unexpected e_type"):
+    # use the Termux package (setup/packages/termux.list).
+    (( ${+commands[starship]} )) && source <(starship init zsh)
+  elif $IS_ZINIT; then
+    zinit ice as"command" from"gh-r" \
+      atclone"./starship init zsh > init.zsh; ./starship completions zsh > _starship" \
+      atpull"%atclone" src"init.zsh"
+    zinit light starship/starship
+  fi
   (( ${+functions[prompt_starship_precmd]} )) && IS_STARSHIP=true
 fi
 

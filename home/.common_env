@@ -130,7 +130,6 @@ else # No PC (x68 architecture)
       IS_PROOT=true
     elif [[ -d "/data/data/com.termux/files/usr/bin" ]]; then
       IS_TERMUX=true
-      export PATH+=":/data/data/com.termux/files/usr/bin"
     fi
   fi
 fi

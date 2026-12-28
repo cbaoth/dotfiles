@@ -29,5 +29,10 @@ echo termux > ~/dotfiles/.link-profile.local
 - Packages: `setup/packages/termux.list`. Links: `tools/profiles/termux.list`.
 - No sudo, no systemd, no `/tmp` (use `$TMPDIR`). Some functions in
   `lib/functions.sh` still write to `/tmp` and fail here.
-- Untested on a device so far: package names were checked against the
-  `termux-main` index only.
+- Starship comes from the Termux package: the GitHub release binary fails with
+  `unexpected e_type: 2`.
+- First device run (2026-12-28, Galaxy tablet, Android 13 kernel): setup and
+  linking worked. `rmlint` was reported as not available in apt (cause open).
+- A pre-existing `~/.gitconfig` is moved to
+  `~/.local/state/dotfiles-link/backups/`; put what you still need into
+  `~/.gitconfig.local`.

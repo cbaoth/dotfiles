@@ -6,6 +6,8 @@
 
 # Shell & editors
 zsh
+# Prompt: the release binary .zshrc installs elsewhere does not run on Android
+starship
 vim
 neovim
 
