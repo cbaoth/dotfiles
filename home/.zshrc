@@ -418,19 +418,6 @@ if [[ "${CB_PLAIN_TERM:-}" == 1 || "${TERM}" == linux ]] \
    || [[ -n "${TMUX:-}" && "$(tmux display-message -p '#{client_termname}' 2>/dev/null)" == linux ]]; then
   _cb_plain_term=true
 fi
-if ! $_cb_plain_term; then
-  if ${IS_TERMUX:-false}; then
-    # The GitHub release binary does not run on Android ("unexpected e_type"):
-    # use the Termux package (setup/packages/termux.list).
-    (( ${+commands[starship]} )) && source <(starship init zsh)
-  elif $IS_ZINIT; then
-    zinit ice as"command" from"gh-r" \
-      atclone"./starship init zsh > init.zsh; ./starship completions zsh > _starship" \
-      atpull"%atclone" src"init.zsh"
-    zinit light starship/starship
-  fi
-  (( ${+functions[prompt_starship_precmd]} )) && IS_STARSHIP=true
-fi
 
 # Remote/root markers for starship.toml (read by starship on every prompt).
 # Remote = ssh session, also through sudo/su/tmux (cl::is_remote), or a known
@@ -463,7 +450,7 @@ fi
 # container swap the palette (container wins when both apply); root drops
 # $character, since the root block on the input line already ends in a tip.
 # A STARSHIP_CONFIG set by someone else (starship-preset-test) wins.
-if $IS_STARSHIP; then
+if ! $_cb_plain_term; then
   _cb_starship_dir="${XDG_CACHE_HOME:-$HOME/.cache}/starship"
   if [[ -z "${STARSHIP_CONFIG:-}" || "${STARSHIP_CONFIG:h}" == "${_cb_starship_dir}" ]]; then
     _cb_variant=() _cb_sed=()
@@ -497,6 +484,22 @@ if $IS_STARSHIP; then
     fi
   fi
   unset _cb_starship_dir _cb_variant _cb_sed _cb_cfg
+fi
+
+# Load starship only now: 'starship init' renders PROMPT2 right away and needs
+# the final STARSHIP_CONFIG (on Termux the default one warns about 'battery').
+if ! $_cb_plain_term; then
+  if ${IS_TERMUX:-false}; then
+    # The GitHub release binary does not run on Android ("unexpected e_type"):
+    # use the Termux package (setup/packages/termux.list).
+    (( ${+commands[starship]} )) && source <(starship init zsh)
+  elif $IS_ZINIT; then
+    zinit ice as"command" from"gh-r" \
+      atclone"./starship init zsh > init.zsh; ./starship completions zsh > _starship" \
+      atpull"%atclone" src"init.zsh"
+    zinit light starship/starship
+  fi
+  (( ${+functions[prompt_starship_precmd]} )) && IS_STARSHIP=true
 fi
 
 # fallback: basic prompt theme from /usr/share/zsh/functions/Prompts/

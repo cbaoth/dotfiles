@@ -1,9 +1,9 @@
 ---
 title: Termux (native Android)
 hosts: [termux]
-status: open
+status: resolved
 tags: [android, termux, zsh, arm64]
-updated: 2026-12-28
+updated: 2026-12-30
 automated_by: setup/modules/00-termux-base.sh
 ---
 
@@ -13,11 +13,28 @@ For Termux itself, not a distro rootfs inside it (that is `proot`, see
 [droiddeck.md](droiddeck.md)). Detected as `IS_ANDROID=true IS_TERMUX=true`
 (`home/.common_env`): no `/etc/os-release`, userland under `$PREFIX`.
 
-Install Termux from F-Droid or GitHub; the Play Store build differs. Clone into
+Install Termux from F-Droid (or GitHub), never mixing sources. Android warns
+that the app was built for an old version ("Unsafe app blocked" -> *Install
+anyway*) and F-Droid cannot auto-update it: start updates there by hand.
+
+The Google Play build is a separate fork with its own package repo
+(`https://termux.net`, own signing key, fewer packages, no
+`termux-change-repo`). Do not point it at the official repo; to switch,
+uninstall it (deletes all Termux data) and install from F-Droid.
+
+On a fresh install, restart Termux after the first upgrade:
+
+```bash
+termux-change-repo      # pick a mirror group
+pkg upgrade             # keep your sources.list if asked
+pkg install git
+# restart Termux
+```
+
+Clone into
 the Termux `$HOME`: shared storage (`~/storage`) cannot hold symlinks.
 
 ```bash
-pkg install git
 git clone https://github.com/cbaoth/dotfiles.git ~/dotfiles
 ~/dotfiles/bin/system-setup --dry-run --profile termux
 ~/dotfiles/bin/system-setup --profile termux
@@ -38,8 +55,8 @@ echo termux > ~/dotfiles/.link-profile.local
   copy of `starship.toml`.
 - Starship comes from the Termux package: the GitHub release binary fails with
   `unexpected e_type: 2`.
-- First device run (2026-12-28, Galaxy tablet, Android 13 kernel): setup and
-  linking worked. `rmlint` was reported as not available in apt (cause open).
+- Verified 2026-12-30 on a Galaxy tablet (F-Droid 0.118.3): setup, linking,
+  font and `rmlint` work.
 - A pre-existing `~/.gitconfig` is moved to
   `~/.local/state/dotfiles-link/backups/`; put what you still need into
   `~/.gitconfig.local`.
