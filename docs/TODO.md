@@ -1111,6 +1111,18 @@ hosts like that.
       Ansible*; also the tool evaluation in §6 *Quick Notes*) if host targeting
       makes the bash runner noticeably more complex.
 
+## Termux: Claude Code via proot-distro (added 2026-12-30)
+
+- [ ] [M] Claude Code does not run in native Termux (no Android build). Try an
+      Ubuntu in `proot-distro` inside Termux, without a desktop. Until then:
+      DroidDeck on the tablet, or a session on saito.
+      Open points, none tested:
+  - `IS_PROOT` / `st::is_proot` test for `android` in `uname -r`; proot-distro
+    probably fakes the kernel release.
+  - Default login is root, so `link.sh` would pick the `root` profile: create a
+    user with sudo first, then `--profile proot` for setup and linking.
+  - Whether Termux commands can be run from inside the distro.
+
 # 9. SSH / firewall (added 2026-09-23)
 
 See `docs/setup/ssh-hardening.md`; host-specific addresses in
