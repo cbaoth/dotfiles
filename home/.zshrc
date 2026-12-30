@@ -479,6 +479,12 @@ if $IS_STARSHIP; then
       _cb_variant+=(root)
       _cb_sed+=(-e 's/^\$character"""$/"""/')
     fi
+    # The Termux build of starship has no battery module and warns about its
+    # config.
+    if ${IS_TERMUX:-false}; then
+      _cb_variant+=(termux)
+      _cb_sed+=(-e '/^\$battery\\$/d' -e '/^\[battery\]$/,/^\[time\]$/{/^\[time\]$/!d;}')
+    fi
     if (( ${#_cb_variant} )) && [[ -f ~/.config/starship.toml ]]; then
       _cb_cfg="${_cb_starship_dir}/${(j:-:)_cb_variant}.toml"
       if [[ ! "${_cb_cfg}" -nt ~/.config/starship.toml || ! "${_cb_cfg}" -nt ~/.zshrc ]]; then

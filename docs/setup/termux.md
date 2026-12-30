@@ -29,6 +29,10 @@ echo termux > ~/dotfiles/.link-profile.local
 - Packages: `setup/packages/termux.list`. Links: `tools/profiles/termux.list`.
 - No sudo, no systemd, no `/tmp` (use `$TMPDIR`). Some functions in
   `lib/functions.sh` still write to `/tmp` and fail here.
+- Nerd Font: the module puts FiraMono into `~/.termux/font.ttf` if there is
+  none. Without it, prompt icons show up as CJK characters.
+- Starship has no battery module here; `.zshrc` strips it from a generated
+  copy of `starship.toml`.
 - Starship comes from the Termux package: the GitHub release binary fails with
   `unexpected e_type: 2`.
 - First device run (2026-12-28, Galaxy tablet, Android 13 kernel): setup and

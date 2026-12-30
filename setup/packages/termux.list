@@ -48,6 +48,7 @@ lsof
 unzip
 zip
 7zip
+xz-utils
 
 # Python & development
 python
