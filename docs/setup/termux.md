@@ -2,7 +2,7 @@
 title: Termux (native Android)
 hosts: [termux]
 status: resolved
-tags: [android, termux, zsh, arm64]
+tags: [android, termux, zsh, ssh, arm64]
 updated: 2026-12-30
 automated_by: setup/modules/00-termux-base.sh
 ---
@@ -31,8 +31,7 @@ pkg install git
 # restart Termux
 ```
 
-Clone into
-the Termux `$HOME`: shared storage (`~/storage`) cannot hold symlinks.
+Clone into the Termux `$HOME`: shared storage (`~/storage`) cannot hold symlinks.
 
 ```bash
 git clone https://github.com/cbaoth/dotfiles.git ~/dotfiles
@@ -41,6 +40,7 @@ git clone https://github.com/cbaoth/dotfiles.git ~/dotfiles
 ~/dotfiles/tools/link.sh --profile termux --dry-run -v
 echo termux > ~/dotfiles/.link-profile.local
 ~/dotfiles/tools/link.sh
+# restart Termux
 ```
 
 - Packages: `setup/packages/termux.list`. Links: `tools/profiles/termux.list`.
@@ -68,11 +68,23 @@ starting the server stay manual, so a phone does not listen on every network
 it joins.
 
 ```bash
+mkdir -p ~/.ssh
 # keys that may log in; check the list, it is every key of that GitHub account
 curl -fsSL https://github.com/cbaoth.keys >> ~/.ssh/authorized_keys
 termux-wake-lock        # keep running with the screen off
+                        # (confirm the battery optimization prompt)
 sshd                    # port 8022; stop with: pkill sshd; termux-wake-unlock
 ```
 
-From the other machine: `ssh -p 8022 <tablet-ip>` (the user name is ignored).
-Use the Tailscale address outside the home LAN.
+From the other machine: `ssh -p 8022 <device>` (the user name is ignored).
+`<device>` is the LAN IP or, with the Tailscale Android app installed and
+signed in, the device's Tailscale name (works outside the home LAN too).
+A `~/.ssh/config` entry on the client saves typing:
+
+```sshconfig
+Host <alias>
+  HostName <device>
+  Port 8022
+```
+
+Verified 2026-12-30 with a tablet: key login from a server, `ssh <alias>`.
