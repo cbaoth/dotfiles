@@ -527,7 +527,7 @@ st::line_in_file() {
   fi
 
   st::run_sh "append to ${file}: ${line}" \
-    "printf '%s\n' $(printf '%q' "${line}") | sudo tee -a $(printf '%q' "${file}") >/dev/null"
+    "printf '%s\n' $(printf '%q' "${line}") | ${ST_SUDO[*]} tee -a $(printf '%q' "${file}") >/dev/null"
 }
 
 # Write CONTENT to FILE only if it differs. Avoids pointless churn on re-runs.
@@ -543,8 +543,8 @@ st::file_content() {
   fi
 
   st::run_sh "write ${file}" \
-    "printf '%s\n' $(printf '%q' "${content}") | sudo tee $(printf '%q' "${file}") >/dev/null"
-  [[ -n "${mode}" ]] && st::run "chmod ${mode} ${file}" -- sudo chmod "${mode}" "${file}"
+    "printf '%s\n' $(printf '%q' "${content}") | ${ST_SUDO[*]} tee $(printf '%q' "${file}") >/dev/null"
+  [[ -n "${mode}" ]] && st::run "chmod ${mode} ${file}" -- "${ST_SUDO[@]}" chmod "${mode}" "${file}"
   return 0
 }
 

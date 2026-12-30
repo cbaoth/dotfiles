@@ -60,3 +60,19 @@ echo termux > ~/dotfiles/.link-profile.local
 - A pre-existing `~/.gitconfig` is moved to
   `~/.local/state/dotfiles-link/backups/`; put what you still need into
   `~/.gitconfig.local`.
+
+## SSH into Termux
+
+`setup/modules/56-termux-sshd.sh` allows key login only. Adding keys and
+starting the server stay manual, so a phone does not listen on every network
+it joins.
+
+```bash
+# keys that may log in; check the list, it is every key of that GitHub account
+curl -fsSL https://github.com/cbaoth.keys >> ~/.ssh/authorized_keys
+termux-wake-lock        # keep running with the screen off
+sshd                    # port 8022; stop with: pkill sshd; termux-wake-unlock
+```
+
+From the other machine: `ssh -p 8022 <tablet-ip>` (the user name is ignored).
+Use the Tailscale address outside the home LAN.
