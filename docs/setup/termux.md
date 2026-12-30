@@ -31,6 +31,9 @@ echo termux > ~/dotfiles/.link-profile.local
   `lib/functions.sh` still write to `/tmp` and fail here.
 - Nerd Font: the module puts FiraMono into `~/.termux/font.ttf` if there is
   none. Without it, prompt icons show up as CJK characters.
+- `/bin` is Android's `/system/bin`, so `.common_env` puts `$PREFIX/bin` ahead
+  of it. The other order runs Android's `am` and toybox tools
+  (`cannot open /bin/am: Operation not permitted`).
 - Starship has no battery module here; `.zshrc` strips it from a generated
   copy of `starship.toml`.
 - Starship comes from the Termux package: the GitHub release binary fails with

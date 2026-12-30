@@ -28,12 +28,15 @@ if command -v java >& /dev/null; then
   export JAVA_HOME
 fi
 
+# Termux: its own bin must come before /bin, which is Android's /system/bin
+# there (its 'am' and toybox tools would shadow the Termux ones).
 PATH="\
 ${HOME}/bin:\
 ${HOME}/.local/bin:\
 $([[ -n "${CUDA_HOME}" && -d "${CUDA_HOME}/bin" ]] && echo "${CUDA_HOME}/bin:")\
 $([[ -n "${JAVA_HOME}" && -d "${JAVA_HOME}/bin" ]] && echo "${JAVA_HOME}/bin:")\
 /opt/bin:\
+$([[ ! -f /etc/os-release && -d /data/data/com.termux/files/usr/bin ]] && echo "/data/data/com.termux/files/usr/bin:")\
 /snap/bin:\
 $([[ -d "${HOME}/.local/share/flatpak/exports/bin" ]] && echo "${HOME}/.local/share/flatpak/exports/bin:")\
 $([[ -d "/var/lib/flatpak/exports/bin" ]] && echo "/var/lib/flatpak/exports/bin:")\
