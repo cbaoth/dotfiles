@@ -19,7 +19,10 @@ _ls_group_dirs="--group-directories-first"
 if command ls --version 2>/dev/null | grep -qF '(uutils coreutils) 0.8.0'; then
   _ls_group_dirs=""
 fi
-LS_CMD="LC_COLLATE=C ls --color=auto ${_ls_group_dirs} --time-style=long-iso"
+# C.UTF-8, not C: same codepoint order, but uutils ls (0.12.0) also takes
+# LC_COLLATE=C as "not UTF-8" and shows non-ASCII names escaped ('hall'$'\303\266''chen').
+# See docs/troubleshooting/uutils-ls-collate-c-escapes.md
+LS_CMD="LC_COLLATE=C.UTF-8 ls --color=auto ${_ls_group_dirs} --time-style=long-iso"
 unset _ls_group_dirs
 # list all files, long version with human readable file size
 alias ls="$LS_CMD -aF"
