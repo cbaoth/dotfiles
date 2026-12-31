@@ -551,12 +551,21 @@ save_chunks() {
   return "${rc}"
 }
 
-# File name part: anything but letters, digits, . _ - becomes one dash.
+# File name part, same rule as cb-tts-server's sessions: ASCII letters, digits,
+# . _ - only (umlauts as ae/oe/ue/ss, accents dropped by iconv, anything else
+# one dash), so every client shows the name as it is. No dot at either end:
+# SMB clients drop a trailing one.
 slugify() {
   local -r max="$2"
-  local s="${1//[^[:alnum:]._-]/-}"
-  s="$(sed -E 's/-+/-/g; s/^-//' <<< "${s:0:${max}}")"
-  printf '%s' "${s%-}"
+  local s="$1" ascii
+  s="${s//ä/ae}"; s="${s//ö/oe}"; s="${s//ü/ue}"; s="${s//ß/ss}"
+  s="${s//Ä/Ae}"; s="${s//Ö/Oe}"; s="${s//Ü/Ue}"
+  # invalid UTF-8 (iconv fails): the C-locale sed below turns each byte into a dash
+  ascii="$(iconv -f UTF-8 -t ASCII//TRANSLIT <<< "${s}" 2> /dev/null)" && s="${ascii}"
+  s="$(LC_ALL=C sed -E 's/[^A-Za-z0-9_.-]+/-/g; s/-+/-/g' <<< "${s}")"
+  s="${s:0:${max}}"
+  s="$(LC_ALL=C sed -E 's/^[.-]+//; s/[.-]+$//' <<< "${s}")"
+  printf '%s' "${s}"
 }
 
 # Create the session dir for a kept read-aloud: named so `ls` shows when, with
