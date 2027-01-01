@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# monitor-dim: dim external monitors via DDC/CI (brightness) and restore them, e.g. behind the lock screen.
+#
+# Why DDC and not DPMS: on motoko (LG 38GN950 on DP, Nvidia) `output * dpms
+# off` makes the monitor drop its DP link and sway destroys the output (see the
+# swayidle comment in home/.config/sway/config.d/90-launch-apps.conf), and the
+# monitor ignores the DDC power-mode command (VCP D6, tested 2026-12-31). The
+# brightness control (VCP 10) works and leaves the link alone: not off, but the
+# backlight is most of the power.
+#
+# The monitor keeps the brightness itself, also across a power-off. So the
+# original values go to a persistent state file (not /run): a shutdown while
+# dimmed (bedtime shutdown behind the lock screen) is undone by the `restore`
+# at the next sway start.
+#
+# Usage: monitor-dim dim [--if-locked] [LEVEL]   dim to LEVEL % (default 0)
+#        monitor-dim restore                     back to the saved values
+#        monitor-dim status                      current brightness per display
+#   --if-locked  only while the lock screen (swaylock) runs; else do nothing
+#
+# A second `dim` while dimmed changes the level but keeps the saved values.
+# Without ddcutil or without a DDC display (e.g. a laptop panel) it does
+# nothing and exits 0, so it is safe in shared hooks.
+#
+# See also: home/.config/sway/config.d/90-launch-apps.conf (swayidle hooks)
+
+set -o nounset
+set -o pipefail
+
+# {{{ = CONSTANTS ============================================================
+declare -r STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/monitor-dim"
+declare -r STATE_FILE="${STATE_DIR}/saved"   # "BUS VALUE" per line
+declare -r LOCK_FILE="${STATE_DIR}/lock"
+declare -r VCP_BRIGHTNESS=10
+# }}} = CONSTANTS ============================================================
+
+usage() {
+  sed -n '/^# Usage:/,/^#$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+}
+
+die() { printf 'monitor-dim: %s\n' "$*" >&2; exit 2; }
+
+# I2C bus numbers of all DDC displays, one per line.
+ddc_buses() {
+  ddcutil detect --terse 2>/dev/null | sed -n 's|^ *I2C bus: */dev/i2c-\([0-9]\+\)$|\1|p'
+}
+
+# Current brightness on BUS, or fail.
+get_brightness() {
+  local out
+  out=$(ddcutil --bus "$1" getvcp "${VCP_BRIGHTNESS}" --brief 2>/dev/null) || return 1
+  # "VCP 10 C <current> <max>"
+  local -a f
+  read -r -a f <<<"${out}"
+  [[ "${f[3]:-}" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "${f[3]}"
+}
+
+set_brightness() {
+  ddcutil --bus "$1" setvcp "${VCP_BRIGHTNESS}" "$2" 2>/dev/null
+}
+
+cmd_dim() {
+  local level=0 if_locked=false
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --if-locked) if_locked=true ;;
+      *)
+        if ! [[ "$1" =~ ^[0-9]+$ ]] || (( $1 > 100 )); then die "invalid level: $1 (0-100)"; fi
+        level=$1
+        ;;
+    esac
+    shift
+  done
+  if [[ "${if_locked}" == true ]] && ! pgrep -x -u "$(id -u)" swaylock > /dev/null 2>&1; then
+    return 0
+  fi
+
+  local bus cur
+  if [[ -s "${STATE_FILE}" ]]; then
+    # Already dimmed: keep the saved values, only apply the new level.
+    while read -r bus _; do set_brightness "${bus}" "${level}"; done < "${STATE_FILE}"
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp "${STATE_FILE}.XXXXXX") || return 1
+  while read -r bus; do
+    cur=$(get_brightness "${bus}") || continue
+    (( cur == level )) && continue   # nothing to undo later
+    printf '%s %s\n' "${bus}" "${cur}" >> "${tmp}"
+    set_brightness "${bus}" "${level}"
+  done < <(ddc_buses)
+  if [[ -s "${tmp}" ]]; then mv -f "${tmp}" "${STATE_FILE}"; else rm -f "${tmp}"; fi
+}
+
+cmd_restore() {
+  [[ -s "${STATE_FILE}" ]] || return 0
+  local bus val rc=0
+  while read -r bus val; do
+    [[ "${bus}" =~ ^[0-9]+$ && "${val}" =~ ^[0-9]+$ ]] || continue
+    set_brightness "${bus}" "${val}" || rc=1
+  done < "${STATE_FILE}"
+  # Keep the state on a failure, so the next restore (or sway start) retries.
+  (( rc == 0 )) && rm -f "${STATE_FILE}"
+  return "${rc}"
+}
+
+cmd_status() {
+  local bus
+  while read -r bus; do
+    printf 'i2c-%s brightness %s\n' "${bus}" "$(get_brightness "${bus}" || echo '?')"
+  done < <(ddc_buses)
+  [[ -s "${STATE_FILE}" ]] && printf 'dimmed; saved: %s\n' "$(tr '\n' ' ' < "${STATE_FILE}")"
+  return 0
+}
+
+main() {
+  local -r cmd="${1:-}"
+  [[ $# -gt 0 ]] && shift
+  case "${cmd}" in
+    -h|--help) usage; return 0 ;;
+    dim|restore|status) ;;
+    *) usage >&2; return 2 ;;
+  esac
+  command -v ddcutil > /dev/null 2>&1 || return 0
+
+  mkdir -p "${STATE_DIR}" || return 1
+  # One at a time: an input event (restore) can arrive while a dim still runs.
+  exec {lock_fd}> "${LOCK_FILE}" || return 1
+  flock -w 10 "${lock_fd}" || return 1
+  "cmd_${cmd}" "$@"
+}
+
+main "$@"

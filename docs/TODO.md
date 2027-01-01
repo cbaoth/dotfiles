@@ -175,11 +175,21 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
   Feasibility unverified (Nvidia, headless gamescope, Sunshine capture). Hard
   requirement: it must not offer a desktop, terminal or browser, or it is just
   a second unlocked session.
-- [ ] [S] Monitor power behind the lock in lockscreen zones: the ultrawide
-  keeps showing the black lock surface (DPMS is disabled on purpose, see the
-  swayidle comment in `home/.config/sway/config.d/90-launch-apps.conf`).
-  Options: monitor standby via DDC/CI (`ddcutil`), or a DPMS approach that
-  does not destroy the output.
+- [x] [S] Monitor power behind the lock: `bin/monitor-dim` dims via DDC/CI
+  (brightness 0) from 1 min behind the lock screen (done 2026-12-31). The
+  monitor ignores the DDC power-off (VCP D6), and DPMS destroys the output; see
+  `docs/troubleshooting/sway-floating-geometry-on-resume.md`.
+- [ ] [M] Monitor dim level in waybar: show the current DDC brightness, set
+  1-2 dim levels and 100 % by click / hotkey (sway mode with overlay). Builds
+  on `bin/monitor-dim`; note a DDC call takes ~0.1-0.5 s, so poll rarely and
+  cache the value (or update it only from the setter).
+- [ ] [M] bedtime-shutdown: cool-down phase before a block: dim the monitor
+  (`bin/monitor-dim`) from the warnings / the overlay countdown on (or
+  earlier), to make work and media less attractive. Optional grayscale on top:
+  needs research, sway has no colour-matrix control (gamma LUTs alone cannot
+  desaturate), and the monitor exposes no saturation VCP; candidates: Nvidia
+  digital vibrance (X11 only?), a wlroots/sway CTM patch, monitor picture
+  modes via DDC.
 - [ ] [S] bedtime-shutdown: a break end that runs straight into a zone should
   say so ("break until 16:17" when the 16:30-18:30 block follows reads like
   free time in between; show the zone's end, or "then the 16:30 block").

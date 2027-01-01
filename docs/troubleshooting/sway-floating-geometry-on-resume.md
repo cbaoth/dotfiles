@@ -3,7 +3,7 @@ title: Floating windows pile up in the centre after suspend/resume (sway)
 hosts: [motoko]
 status: resolved
 tags: [sway, wayland, suspend, floating, output, swayidle, dpms]
-updated: 2026-10-07
+updated: 2026-12-31
 ---
 
 # Floating windows pile up in the centre after suspend/resume
@@ -293,6 +293,28 @@ nothing to restore.
 Not recoverable: the workspaces recorded in the 22:05 save (the log lists
 positions only), so the layout of that evening could not be reconstructed exactly.
 Take a screenshot before testing a suspend.
+
+## 2026-12-31: monitor power behind the lock screen, via DDC/CI instead
+
+Follow-up to the DPMS dead end: without the DPMS hook the monitor kept showing
+the lock screen at full backlight for hours. Tried the monitor's own power
+control over DDC/CI (`ddcutil`, I2C bus of DP-1):
+
+- **Power mode (VCP `D6`) is ignored.** The capabilities list `01` (on) and
+  `04` (off), but `setvcp D6 04` fails with `DDCRC_VERIFY`; the read-back stays
+  `01`, the screen stays on, sway keeps the output. No real power-off this way.
+- **Brightness (VCP `10`) works** and leaves the DP link alone (output stayed
+  active). Not off, but the backlight is most of the draw.
+- The monitor's "Automatic Standby" (OSD, 4/6/8 h or off) is an inactivity
+  timer of the monitor itself, not the DP deep-sleep behaviour behind the
+  output loss; not changed.
+
+Result: `bin/monitor-dim` (dim / restore, original value kept in
+`~/.local/state/monitor-dim/`, since the monitor remembers the dimmed value
+across a power-off), wired into swayidle with `--if-locked` timeouts and
+`resume` restores, plus a `restore` at sway start. Package: `ddcutil` in
+`setup/packages/desktop.list` (its udev rule grants the session user access to
+the I2C device; no group membership needed).
 
 ## Open
 

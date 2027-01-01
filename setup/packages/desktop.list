@@ -13,6 +13,9 @@ emacs-pgtk
 
 # System & hardware
 nvtop
+# DDC/CI monitor control: bin/monitor-dim dims behind the lock screen
+# (ships the i2c udev rule + i2c-dev modules-load file; no group needed)
+ddcutil
 
 # Terminal emulator & clipboard
 xfce4-terminal
