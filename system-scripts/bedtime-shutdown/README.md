@@ -35,7 +35,8 @@ If you find yourself doom-scrolling or debugging at 02:00 (2 AM), this script is
 # 🗓️ Zones
 
 Every enforced time window is one line in `BSS_ZONES`: `START END LEVEL
-[tag=NAME]`. Times are `HH:MM` or `HHMM`; a window may wrap past midnight.
+[tag=NAME] [fallback=suspend|shutdown]`. Times are `HH:MM` or `HHMM`; a window
+may wrap past midnight.
 
 ```bash
 BSS_ZONES=(
@@ -65,6 +66,9 @@ BSS_DAY_RESET="05:00"   # day boundary for the allowance ledger (and daily usage
   time or `START == END` is logged and ignored; `install.sh` shows the problems
   before it deploys the config. The remaining zones still apply, and the
   [failsafe window](#failsafe-window-0900-1000) always does.
+- **`fallback=`** (lockscreen zones only) overrides `BSS_LOCKSCREEN_FALLBACK`
+  for that zone: e.g. the night powers off on a violation, a daytime block
+  only suspends.
 - **Tags** name zones that an allowance grant shifts: `bedtime-extra` moves the
   start of every `tag=night` zone, `bedtime-sudo-extra` every `tag=sudo` zone
   (see [Allowance](#-allowance-bounded-extra-time)). A shift that reaches the
@@ -403,7 +407,7 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 
 - `BSS_GRACE_PERIOD_SYSTEM`: Grace period in seconds between graceful and forced poweroff (default: 180, set to 0 to disable forced fallback)
 
-- `BSS_ZONES`: Enforced windows, one `"START END LEVEL [tag=NAME]"` line each. Levels: `locked`, `nosudo`, `nologin`, `lockscreen`, `suspend`, `shutdown` (cumulative, strictest wins). See *Zones* at the top.
+- `BSS_ZONES`: Enforced windows, one `"START END LEVEL [tag=NAME] [fallback=suspend|shutdown]"` line each. Levels: `locked`, `nosudo`, `nologin`, `lockscreen`, `suspend`, `shutdown` (cumulative, strictest wins). See *Zones* at the top.
 
 - `BSS_DAY_RESET`: Day boundary (HH:MM) for allowance grants and the daily usage limit (default: `05:00`).
 

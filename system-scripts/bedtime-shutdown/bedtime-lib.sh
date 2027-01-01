@@ -153,6 +153,8 @@ declare -ri BSS_LVL_LOCKED=1 BSS_LVL_NOSUDO=2 BSS_LVL_NOLOGIN=3 BSS_LVL_LOCKSCRE
 # Parallel arrays, one entry per zone. Times are minutes since midnight; START
 # is the effective start (an extension may postpone it), BASE the configured one.
 declare -a ZONE_BASE=() ZONE_START=() ZONE_END=() ZONE_LEVEL=() ZONE_TAG=() ZONE_SRC=()
+# Per-zone lockscreen fallback (fallback=NAME); "" = BSS_LOCKSCREEN_FALLBACK.
+declare -a ZONE_FALLBACK=()
 declare -a ZONE_PROBLEMS=()
 declare ZONES_LOADED=false
 # Result of _zone_level_at / _zone_level_now: the level and the governing zone.
@@ -172,17 +174,23 @@ _level_name() { printf '%s' "${BSS_LEVEL_NAMES[$1]:-none}"; }
 
 _now_min() { _hhmm_to_min "$(_tamper_now)"; }
 
-# _zone_add START_MIN END_MIN LEVEL TAG SRC [BASE_MIN]
+# _zone_add START_MIN END_MIN LEVEL TAG SRC [BASE_MIN [FALLBACK]]
 _zone_add() {
   ZONE_START+=("$1") ZONE_END+=("$2") ZONE_LEVEL+=("$3") ZONE_TAG+=("$4") ZONE_SRC+=("$5")
-  ZONE_BASE+=("${6:-$1}")
+  ZONE_BASE+=("${6:-$1}") ZONE_FALLBACK+=("${7:-}")
+}
+
+# Lockscreen fallback of zone I: its fallback= option, else the global setting.
+_zone_fallback() {
+  local -r f="${ZONE_FALLBACK[$1]:-}"
+  printf '%s' "${f:-${BSS_LOCKSCREEN_FALLBACK:-suspend}}"
 }
 
 # Parse BSS_ZONES into the zone arrays, applying today's extension grants. A bad
 # line is recorded in ZONE_PROBLEMS and skipped, never fatal: a typo must not
 # block the machine (fail open; the failsafe window stays regardless).
 _zones_load() {
-  ZONE_BASE=() ZONE_START=() ZONE_END=() ZONE_LEVEL=() ZONE_TAG=() ZONE_SRC=()
+  ZONE_BASE=() ZONE_START=() ZONE_END=() ZONE_LEVEL=() ZONE_TAG=() ZONE_SRC=() ZONE_FALLBACK=()
   ZONE_PROBLEMS=()
   ZONES_LOADED=true
   if [[ -z "${BSS_ZONES+x}" ]] || (( ${#BSS_ZONES[@]} == 0 )); then
@@ -193,7 +201,7 @@ _zones_load() {
   local -r re='^([01][0-9]|2[0-3]):?[0-5][0-9]$'
   local -ri ext_delta=$(_duration_to_min "${BSS_EXTEND_DELTA:-0}")
   local -ri sudo_delta=$(_duration_to_min "${BSS_PAM_SUDO_DELTA:-0}")
-  local line s e lvl opts_str tok tag
+  local line s e lvl opts_str tok tag fallback
   local -a opts
   local -i lnum sm em len shift_min
   for line in "${BSS_ZONES[@]}"; do
@@ -206,10 +214,18 @@ _zones_load() {
     if ! lnum=$(_level_num "${lvl:-}") || (( lnum == 0 )); then
       ZONE_PROBLEMS+=("zone skipped (level must be one of: ${BSS_LEVEL_NAMES[*]:1}): $line"); continue
     fi
-    tag=""
+    tag="" fallback=""
     for tok in "${opts[@]}"; do
       case "$tok" in
         tag=?*) tag=${tok#tag=} ;;
+        fallback=suspend|fallback=shutdown)
+          if (( lnum == BSS_LVL_LOCKSCREEN )); then
+            fallback=${tok#fallback=}
+          else
+            ZONE_PROBLEMS+=("zone '$line': '$tok' ignored (only for level lockscreen)")
+          fi
+          ;;
+        fallback=*) ZONE_PROBLEMS+=("zone '$line': '$tok' ignored (suspend or shutdown); using the global fallback") ;;
         *) ZONE_PROBLEMS+=("zone '$line': unknown option '$tok' ignored") ;;
       esac
     done
@@ -227,7 +243,7 @@ _zones_load() {
     fi
     len=$(( ( em - sm + 1440 ) % 1440 ))
     (( shift_min >= len )) && lnum=0   # postponed past its end: inactive today
-    _zone_add "$(( ( sm + shift_min ) % 1440 ))" "$em" "$lnum" "$tag" static "$sm"
+    _zone_add "$(( ( sm + shift_min ) % 1440 ))" "$em" "$lnum" "$tag" static "$sm" "$fallback"
   done
   _usage_zones
   return 0
@@ -954,7 +970,13 @@ _write_status() {
       echo "NOW_UNTIL="
     fi
     echo "SCREEN_GATE=$(_screen_gate_state)"
-    echo "LOCKSCREEN_FALLBACK=${BSS_LOCKSCREEN_FALLBACK:-suspend}"
+    # The active lockscreen zone's fallback, else the global one.
+    _zone_level_now
+    if (( ZONE_LVL == BSS_LVL_LOCKSCREEN )); then
+      echo "LOCKSCREEN_FALLBACK=$(_zone_fallback "$ZONE_IDX")"
+    else
+      echo "LOCKSCREEN_FALLBACK=${BSS_LOCKSCREEN_FALLBACK:-suspend}"
+    fi
     for i in "${!ZONE_LEVEL[@]}"; do
       n+=1
       echo "ZONE_${n}=$(_format_time "$(_min_to_hhmm "${ZONE_BASE[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_START[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_END[i]}")") $(_level_name "${ZONE_LEVEL[i]}") ${ZONE_TAG[i]:--} ${ZONE_SRC[i]}"

@@ -671,6 +671,49 @@ def test_lockscreen_invalid_fallback_means_suspend(bt: Bedtime) -> None:
     assert "Would execute: systemctl suspend -i" in out
 
 
+NIGHT_LOCK = """BSS_ZONES=(
+  "12:00 13:00 lockscreen"
+  "22:00 07:00 lockscreen tag=night fallback=shutdown"
+)"""
+
+
+def test_lockscreen_zone_fallback_option(bt: Bedtime) -> None:
+    bt.extra = NIGHT_LOCK
+    (bt.tmp / "lockscreen.state").write_text(f"{DAY:%Y-%m-%d}T2200-static established\n")
+    out = bt.tick(epoch("23:00"))
+    assert "Would execute: systemctl poweroff --ignore-inhibitors" in out  # night: fallback=shutdown
+    assert "systemctl suspend" not in out
+    (bt.tmp / "lockscreen.state").write_text(f"{LOCK_WINDOW} established\n")
+    assert "Would execute: systemctl suspend -i" in bt.tick(epoch("12:20"))  # day: the global suspend
+
+
+def test_lockscreen_zone_fallback_in_status(bt: Bedtime) -> None:
+    bt.extra = NIGHT_LOCK
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("23:00"))
+    assert "NOW_LEVEL=lockscreen\nNOW_UNTIL=07:00\n" in (bt.tmp / "status").read_text()
+    assert "LOCKSCREEN_FALLBACK=shutdown\n" in (bt.tmp / "status").read_text()
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
+    assert "LOCKSCREEN_FALLBACK=suspend\n" in (bt.tmp / "status").read_text()
+
+
+def test_lockscreen_zone_fallback_bad_options(bt: Bedtime) -> None:
+    bt.extra = """BSS_ZONES=(
+  "12:00 13:00 lockscreen fallback=off"
+  "22:00 07:00 suspend fallback=shutdown"
+)"""
+    out = bt.lib('_zones_load; printf "%s\\n" "${ZONE_PROBLEMS[@]}"; _zone_fallback 0', epoch("10:00"))
+    assert "'fallback=off' ignored (suspend or shutdown)" in out
+    assert "'fallback=shutdown' ignored (only for level lockscreen)" in out
+    assert out.splitlines()[-1] == "suspend"  # the bad option falls back to the global setting
+
+
+def test_night_lockscreen_with_bedtime_extension(bt: Bedtime) -> None:
+    bt.extra = NIGHT_LOCK
+    bt.ledger(BEDTIME_LAST_DAY="2026-12-14", BEDTIME_WEEK_ANCHOR="2026-12-14", BEDTIME_WEEK_COUNT="1")
+    assert bt.level(epoch("22:30")) == "none"  # start postponed by BSS_EXTEND_DELTA (1:30)
+    assert bt.level(epoch("23:30")) == "lockscreen"
+
+
 @pytest.mark.parametrize(
     ("active", "sessions"),
     [

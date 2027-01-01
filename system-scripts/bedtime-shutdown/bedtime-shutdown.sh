@@ -727,7 +727,7 @@ _run_lockscreen_sequence() {
     [[ "$(_lockscreen_state_get "$id")" == established ]] || {
       _log "Lockscreen ${zone}: session ${session} is locked."
       [[ "$(_screen_gate_state)" == on ]] \
-        || _log_warn "Screen gate is not in ${BSS_SCREEN_GATE_PAM:-$BSS_SCREEN_GATE_PAM_DEFAULT}: an unlock in this zone means ${BSS_LOCKSCREEN_FALLBACK}."
+        || _log_warn "Screen gate is not in ${BSS_SCREEN_GATE_PAM:-$BSS_SCREEN_GATE_PAM_DEFAULT}: an unlock in this zone means $(_zone_fallback "$idx")."
       _lockscreen_state_set "$id" established
     }
     _terminate_other_sessions "$session"
@@ -777,11 +777,12 @@ _run_lockscreen_sequence() {
   return 0
 }
 
-# Run BSS_LOCKSCREEN_FALLBACK for lockscreen zone IDX (NOTE: why).
+# Run the fallback of lockscreen zone IDX (its fallback=, else
+# BSS_LOCKSCREEN_FALLBACK; NOTE: why).
 _lockscreen_fallback() {
   local -ri idx=$1
   local -r note=$2
-  if [[ "$BSS_LOCKSCREEN_FALLBACK" == shutdown ]]; then
+  if [[ "$(_zone_fallback "$idx")" == shutdown ]]; then
     _run_shutdown_sequence "lockscreen zone: ${note}"
   else
     _run_sleep_sequence "$idx" "$note"
