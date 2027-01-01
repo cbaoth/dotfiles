@@ -3,7 +3,7 @@ title: SSH — key-only access
 hosts: [all]
 status: resolved
 tags: [ssh, sshd, hardening, ufw, firewall, pubkey]
-updated: 2026-10-17
+updated: 2027-01-01
 automated_by: setup/modules/56-sshd.sh
 ---
 
@@ -188,17 +188,22 @@ Two things worth keeping:
   `ALLOW IN <subnet>` rule already covers port 22; a narrower deny has to be
   `ufw insert`ed above it, not appended.
 
-Tailscale needs no rule: its `ts-input` chain handles only loopback and
-anti-spoof cases and does not blanket-accept tailnet traffic, so ufw's default
-deny applies to `100.64.0.0/10` like anything else.
+**ufw does not filter the tailnet.** By default Tailscale's `ts-input` chain
+runs ahead of ufw and accepts everything arriving on `tailscale0`, so sshd (and
+any other service listening on all interfaces) is reachable from every tailnet
+device the tailnet's access rules allow, whatever the ufw rules say. An earlier
+version of this note claimed the opposite; a connection test to motoko
+(2027-01-01) and the Tailscale source disproved it. To restrict it, use the
+tailnet's access rules, or `tailscale set --shields-up` on a host that needs no
+inbound tailnet connections at all.
 
 ## Per-host state
 
 | Host | sshd | Notes |
 | ---- | ---- | ----- |
-| motoko | key-only | desktop; reachable from the wifi LAN only, see `~/notes/systems/motoko/ssh.md` |
+| motoko | key-only | desktop; reachable from the wifi LAN and the tailnet, see `~/notes/systems/motoko/ssh.md` |
 | saito | key-only | LAN server |
-| puppet | key-only | notebook; reachable from the wifi LAN, see `~/notes/systems/puppet/ssh.md` |
+| puppet | key-only | notebook; reachable from the wifi LAN and presumably the tailnet, see `~/notes/systems/puppet/ssh.md` |
 | 11001001 | key-only | public-facing: non-default port, `AllowAgentForwarding no`, `X11Forwarding no`, extra service account, fail2ban. See [security-vserver.md](security-vserver.md) |
 
 ### Adopting it on a host that was configured by hand
