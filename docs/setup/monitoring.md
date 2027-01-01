@@ -3,7 +3,7 @@ title: Monitoring (Netdata) — three hosts, one pane, ntfy alerting
 hosts: [motoko, saito, 11001001]
 status: open
 tags: [monitoring, netdata, ntfy, alerting, streaming, motoko, saito, vserver]
-updated: 2026-10-30
+updated: 2027-01-01
 automated_by: setup/modules/60-netdata.sh
 ---
 
@@ -31,7 +31,7 @@ already know we'll mute.
 | **Tool** | **Netdata** (Grafana later) | Per-host dashboards + hundreds of sane default alarms with near-zero config. Grafana/Prometheus is the *later* "learn as admin" track. |
 | **Install form** | **Native** (kickstart/static), **not a container** | Netdata's own recommendation for host monitoring: the container needs a pile of host mounts (`/proc`, `/sys`, `docker.sock`, host `/etc`) to see the host at all, and partial mounts = partial visibility. Native still monitors Docker containers (cgroups + docker socket). Also keeps all three hosts *identical* (one module, one `edit-config` workflow). saito's earlier container attempt (now removed) is exactly the path we're not taking. |
 | **Topology** | **vserver = parent, saito + motoko = children** | Children initiate the stream (outbound). vserver is the always-on aggregator. |
-| **Stream transport** | **Tailscale** (WireGuard mesh) | Children stream to the parent over the tailnet — private, encrypted, no public netdata port, no reverse-proxy nuance. Solves NAT traversal (saito) and key management for free. saito has NordVPN disabled (it captured the tailnet route); motoko streams only while its NordVPN is off (a dashboard gap, never an alerting gap — see below). |
+| **Stream transport** | **Tailscale** (WireGuard mesh) | Children stream to the parent over the tailnet — private, encrypted, no public netdata port, no reverse-proxy nuance. Solves NAT traversal (saito) and key management for free. NordVPN can run alongside it only with NordVPN's own firewall off, as on motoko; otherwise the stream drops (a dashboard gap, never an alerting gap — see [tailscale.md](tailscale.md)). |
 | **Combined dashboard** | Over the **tailnet** (`http://<parent-fqdn>:19999`), no public exposure | 19999 is gated by ufw to `tailscale0`; view it with Tailscale on your phone/laptop. Strictly more private than a public vhost. A `netdata.<domain>` + Caddy basic-auth vhost stays **optional**, only for non-tailnet devices. **Use the parent's MagicDNS FQDN, not a numeric short name** — see the gotcha below. |
 | **Alerting** | **ntfy, one topic per host** (`host-<name>-<rand>`) | Reuses the *already-watched* channel the restic backups use ([../../notes → saito/backup](vserver-migration.md)). Native in Netdata (`SEND_NTFY`), no custom script. A topic per host — carrying that host's netdata alarms **and** its script alerts (e.g. notes-sync) — so a noisy host (the desktop asleep) can be muted without silencing the servers, and each ping's source is unambiguous. Separate from the backup topic so backup ≠ monitoring noise. |
 | **Cloud** | **No Netdata Cloud** | Self-hosted, no account, metrics stay on own infra. Streaming gives the same one-pane result. |
@@ -106,7 +106,7 @@ Full runbook + config templates: `~/notes/systems/11001001/monitoring/`.
    are **tunnel-independent** (ntfy is outbound HTTPS, not over the tailnet). So no
    duplicates *and* alerts fire even if the tailnet is down — the opposite of the
    textbook "parent evaluates, children silent" flip, chosen because the transport
-   can drop (NordVPN on motoko, blocked networks) and alerting must not depend on it.
+   can drop (NordVPN's firewall, blocked networks) and alerting must not depend on it.
 4. Children keep their **local** dashboard (bind localhost) as a fallback.
 
 Losing the parent or the tailnet loses the **combined view**, never the **alerting**.
