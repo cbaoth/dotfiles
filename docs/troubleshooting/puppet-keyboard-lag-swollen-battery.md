@@ -1,15 +1,15 @@
 ---
 title: puppet — laggy internal keyboard, swollen battery, USB-C charger interaction
 hosts: [puppet]
-status: open
+status: resolved
 tags: [keyboard, battery, hardware, usb-c, power, ec]
-updated: 2026-11-16
-revisit: after the battery replacement
+updated: 2027-01-01
 ---
 
 # puppet: internal keyboard drops/repeats keys, swollen battery
 
-**Open** until the battery is replaced. Journal of 2026-11-07, dead ends included.
+Journal of 2026-11-07, dead ends included. **Resolved** by the battery
+replacement, see *Outcome*.
 
 ## Symptom
 
@@ -61,3 +61,17 @@ keyboard, touchpad and mouse were fine.
   devices (or use the original charger).
 - Add a battery indicator (waybar, zsh): see `docs/TODO.md`.
   2026-11-16: done in waybar, the starship prompt and tmux.
+
+## Outcome (2027-01-01)
+
+- Battery replaced; the new one reports ~100% health and everything works as
+  before, including the internal keyboard.
+- The deliberate cradle test was **not** repeated, so the charger-port
+  interaction stays an unconfirmed suspect. If the keyboard lag ever returns
+  while a second device shares the charger, start there.
+- The backup made for this incident was not needed and was removed.
+- Side effect found on the same day: a keyring crash during concurrent unlock
+  requests broke GNOME Online Accounts logins. Fixed by re-authorizing the
+  Microsoft account and removing an unused Google account. The PAM keyring
+  unlock at TTY login (`pam_gnome_keyring` in `/etc/pam.d/login`) was never
+  applied.
