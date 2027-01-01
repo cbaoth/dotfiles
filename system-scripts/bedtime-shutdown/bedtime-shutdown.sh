@@ -808,13 +808,19 @@ _lockscreen_fallback() {
 }
 
 # End every interactive session of BSS_USER_NAME (TTY, ssh) except KEEP. Only
-# class user*: the systemd --user manager and background sessions stay.
+# class user*: the systemd --user manager and background sessions stay. So do
+# pure ssh tunnels (nobody works in them, and services may depend on them);
+# checked every tick, so one that starts a shell later is ended then.
 _terminate_other_sessions() {
   local -r keep=$1
   local id type class remote
   while read -r id type class remote; do
     [[ "$id" == "$keep" ]] && continue
     [[ "$class" == user* ]] || continue
+    if [[ "$remote" == yes ]] && _session_is_tunnel "$id"; then
+      _log_debug "Lockscreen zone: keeping session ${id} (ssh tunnel only)."
+      continue
+    fi
     _log "Lockscreen zone: ending session ${id} (type ${type}, remote ${remote})."
     _do loginctl terminate-session "$id" || _log_warn "loginctl terminate-session ${id} failed."
   done < <(_user_sessions)

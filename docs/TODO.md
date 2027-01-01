@@ -171,6 +171,8 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
 - [x] [S] bedtime-shutdown: nobody logged in at the machine (remote cold boot,
   ssh only) is away: not counted as use, no lockscreen fallback (done
   2027-01-01).
+- [x] [S] bedtime-shutdown: lockscreen zones keep pure ssh tunnels (`ssh -N`),
+  only sessions with a shell or command are ended (done 2027-01-01).
 - [ ] [M] bedtime-shutdown: game streaming (Sunshine to the Xbox/TV) during
   lockscreen zones. Sunshine captures the sway output, i.e. the lock screen.
   Idea: a separate headless, game-only session (gamescope headless + Steam Big

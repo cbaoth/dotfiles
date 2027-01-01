@@ -120,6 +120,12 @@ be used. Per occurrence of the zone:
    session. Any other session of the user (TTY logins, ssh) is ended; the
    systemd user manager and background sessions are left alone. New logins
    are denied anyway (the level includes `nologin`).
+   **Pure ssh tunnels stay** (`ssh -N`, nothing but sshd in the session), since
+   services may depend on them. Once a shell, a command, tmux or a remote editor
+   runs over the same connection, the next tick ends it. A new tunnel, or the
+   reconnect of a broken one, is a new login and waits until the zone is over
+   (PAM cannot tell it from a shell): run permanent ones as a service with
+   `Restart=always` on the client.
 3. **Fallback.** Once the zone has locked (or tried to), a tick that finds the
    session unlocked runs `BSS_LOCKSCREEN_FALLBACK` (`suspend`, or `shutdown`).
    This covers every way out of the lock screen, not just the password: a VT

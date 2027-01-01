@@ -693,6 +693,49 @@ def test_lockscreen_already_locked_ends_other_sessions(bt: Bedtime) -> None:
     assert "Screen gate is not in" in out  # gate missing: warned once per window
 
 
+def test_lockscreen_keeps_ssh_tunnels(bt: Bedtime) -> None:
+    sessions = "1:wayland:user:no 3:tty:user:no 5:tty:user:yes 6:tty:user:yes"
+    # 3 is local: never a tunnel, whatever the check says
+    out = bt.tick(epoch("12:20"), BSS_TEST_LOCKED="1", BSS_TEST_SESSIONS=sessions, BSS_TEST_TUNNELS="3 6")
+    assert "would: loginctl terminate-session 3" in out
+    assert "would: loginctl terminate-session 5" in out
+    assert "terminate-session 6" not in out
+
+
+@pytest.mark.parametrize(
+    ("commands", "tunnel"),
+    [
+        (["sleep"], True),  # "sleep" stands in for sshd-session
+        (["sleep", "sleep"], True),  # privileged + user process
+        (["sleep", "tail"], False),  # something else runs in the session
+        (["tail"], False),
+        ([], False),  # empty scope
+    ],
+)
+def test_session_is_tunnel(bt: Bedtime, commands: list[str], tunnel: bool) -> None:
+    args = {"sleep": ["sleep", "60"], "tail": ["tail", "-f", "/dev/null"]}
+    procs = [subprocess.Popen(args[c]) for c in commands]
+    try:
+        scope = bt.tmp / "cg" / "user.slice" / "session-5.scope"
+        scope.mkdir(parents=True)
+        (scope / "cgroup.procs").write_text("".join(f"{p.pid}\n" for p in procs))
+        for name, answer in (("loginctl", "session-5.scope"), ("systemctl", "/user.slice/session-5.scope")):
+            (bt.stub / name).write_text(f"#!/bin/sh\necho {answer}\n")
+            (bt.stub / name).chmod(0o755)
+        exe = str(Path(shutil.which("sleep") or "").resolve())
+        out = bt.lib(
+            "if _session_is_tunnel 5; then echo y; else echo n; fi",
+            epoch("12:20"),
+            BSS_TEST_CGROUP_ROOT=str(bt.tmp / "cg"),
+            BSS_TEST_SSHD_EXE=exe,
+        )
+        assert out.strip() == ("y" if tunnel else "n")
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+
+
 def test_lockscreen_gate_present_no_warning(bt: Bedtime) -> None:
     (bt.tmp / "swaylock.pam").write_text(GATE_LINE + "auth sufficient pam_unix.so\n")
     out = bt.tick(epoch("12:20"), BSS_TEST_LOCKED="1")

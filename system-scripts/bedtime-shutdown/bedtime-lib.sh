@@ -572,6 +572,42 @@ _desk_unattended() {
   return 0
 }
 
+# Per-connection sshd binaries: the split one (OpenSSH 9.8+) and the old single one.
+declare -ra BSS_SSHD_EXES=(/usr/lib/openssh/sshd-session /usr/sbin/sshd)
+
+# True if session ID only carries an ssh connection without a shell or command
+# (`ssh -N`: port forwarding): every process in its scope is sshd itself, by
+# /proc exe. Anything else in there (shell, tmux, a remote editor), an empty
+# scope or a failed query means no.
+# Test stubs: BSS_TEST_TUNNELS="ID ...", or BSS_TEST_CGROUP_ROOT +
+# BSS_TEST_SSHD_EXE for the real check.
+_session_is_tunnel() {
+  local -r id=$1
+  if _bss_test_env BSS_TEST_TUNNELS; then
+    [[ " ${BSS_TEST_TUNNELS} " == *" $id "* ]]
+    return
+  fi
+  local root=/sys/fs/cgroup scope cgroup pid exe known
+  local -a sshd=("${BSS_SSHD_EXES[@]}")
+  if _bss_test_env BSS_TEST_CGROUP_ROOT; then root=$BSS_TEST_CGROUP_ROOT; fi
+  if _bss_test_env BSS_TEST_SSHD_EXE; then sshd=("$BSS_TEST_SSHD_EXE"); fi
+  scope=$(loginctl show-session "$id" -p Scope --value 2>/dev/null) || return 1
+  [[ "$scope" == session-*.scope ]] || return 1
+  cgroup=$(systemctl show "$scope" -p ControlGroup --value 2>/dev/null) || return 1
+  [[ -n "$cgroup" && -d "${root}${cgroup}" ]] || return 1
+  local -i found=0
+  while read -r pid; do
+    [[ -d "/proc/$pid" ]] || continue   # gone since the listing
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+    exe="${exe% (deleted)}"             # binary upgraded
+    for known in "${sshd[@]}"; do
+      if [[ "$exe" == "$known" ]]; then found+=1; continue 2; fi
+    done
+    return 1
+  done < <(find "${root}${cgroup}" -name cgroup.procs -exec cat {} + 2>/dev/null)
+  (( found > 0 ))
+}
+
 # Minute of the day (local time) of an epoch.
 _epoch_min() { local hm; printf -v hm '%(%H%M)T' "$1"; _hhmm_to_min "$hm"; }
 
