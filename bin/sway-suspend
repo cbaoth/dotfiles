@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# sway-suspend: lock the screen (unless it already is), then suspend or hibernate.
+#
+# Bound in the sway system mode (mod+Escape, then Shift+s / Shift+h), also on
+# the lock screen (`bindsym --locked`). That is the case it exists for: in a
+# bedtime lockscreen zone the screen cannot be unlocked, but the machine can
+# still be put to sleep from the lock screen.
+#
+# Why not `sway-lock && systemctl suspend` as before: on the lock screen a
+# second swaylock fails (the session lock is taken), and the && then skips the
+# suspend. With the screen already locked this suspends directly. Unlocked, it
+# keeps the old order: lock first, and only suspend once the lock is up.
+#
+# Usage: sway-suspend [suspend|hibernate]   (default: suspend)
+#
+# See also: bin/sway-lock, home/.config/sway/config.d/40-keybindings.conf
+
+SCRIPT_DIR="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+declare -r SCRIPT_DIR
+
+set -o nounset
+set -o pipefail
+
+main() {
+  local -r verb="${1:-suspend}"
+  case "${verb}" in
+    suspend|hibernate) ;;
+    *) printf 'sway-suspend: unknown action: %s (suspend|hibernate)\n' "${verb}" >&2; return 2 ;;
+  esac
+
+  if ! pgrep -x -u "$(id -u)" swaylock > /dev/null 2>&1; then
+    "${SCRIPT_DIR}/sway-lock" || return 1
+  fi
+  systemctl "${verb}"
+}
+
+main "$@"

@@ -131,6 +131,10 @@ be used. Per occurrence of the zone:
   renders it from the status file): when the block ends, and whether unlocking
   is disabled (gate) or ends in the fallback (no gate). It is fixed at lock
   time; without a notice the lock screen looks as before.
+- **Suspending from the lock screen** needs no unlock: a short press on the
+  power button (logind `HandlePowerKey=suspend`, `setup/modules/50-power.sh`),
+  or `mod+Escape`, then `Shift+s` (bound `--locked`, `bin/sway-suspend`). A wake
+  lands on the lock screen again, and the zone carries on.
 - **Locked time is a break** for the usage limits, like before.
 - **Not covered:** streaming the desktop (e.g. Sunshine) streams the lock
   screen; see `docs/TODO.md`.
