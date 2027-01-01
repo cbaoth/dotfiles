@@ -241,6 +241,25 @@ BSS_SLEEP_REGRACE=$(_uint_or_default BSS_SLEEP_REGRACE 30)
 BSS_WAKE_LIMIT=$(_uint_or_default BSS_WAKE_LIMIT 0)
 BSS_WAKE_LIMIT_MINUTES=$(_uint_or_default BSS_WAKE_LIMIT_MINUTES 15)
 _log_debug "Sleep: mode=${BSS_SLEEP_MODE}, grace=${BSS_SLEEP_GRACE}s, regrace=${BSS_SLEEP_REGRACE}s, wake limit=${BSS_WAKE_LIMIT}/${BSS_WAKE_LIMIT_MINUTES}m)"
+
+# Lockscreen zones: grace before the lock, and what an unlocked (or unlockable)
+# session gets. An invalid fallback means suspend, never "nothing".
+BSS_LOCK_GRACE=$(_uint_or_default BSS_LOCK_GRACE 60)
+case "${BSS_LOCKSCREEN_FALLBACK:=suspend}" in
+  suspend|shutdown) ;;
+  *)
+    _log_warn "Invalid BSS_LOCKSCREEN_FALLBACK ['$BSS_LOCKSCREEN_FALLBACK'] - must be suspend or shutdown; using suspend."
+    BSS_LOCKSCREEN_FALLBACK=suspend
+    ;;
+esac
+# Seconds the lock sequence waits for the lock screen to come up (tests: 0).
+declare -i LOCK_VERIFY_S=10
+_bss_test_env BSS_TEST_LOCK_WAIT && LOCK_VERIFY_S=$BSS_TEST_LOCK_WAIT
+
+# The level below which a running sequence is released after its grace period
+# (_exit_if_released). Lowered by the lockscreen fallback, whose suspend or
+# shutdown runs in a zone below suspend.
+declare -i RELEASE_BELOW=$BSS_LVL_SUSPEND
 # }}} = INITIALIZATION =======================================================
 
 # {{{ = FUNCTIONS ============================================================
@@ -309,11 +328,12 @@ _notify_user() {
     _log_warn "wall broadcast failed (no terminal sessions available)"
   }
 }
-# Exits the script once nothing needs suspending or powering off any more (also
-# re-checked after a grace period, e.g. a time jump across a resume).
+# Exits the script once nothing needs suspending, powering off or locking any
+# more (RELEASE_BELOW; also re-checked after a grace period, e.g. a time jump
+# across a resume).
 _exit_if_released() {
   _zone_level_now
-  (( ZONE_LVL >= BSS_LVL_SUSPEND )) && return 0
+  (( ZONE_LVL >= RELEASE_BELOW )) && return 0
   if _in_failsafe; then
     _log_info "Failsafe window [$(_format_time "$BSS_FAILSAFE_START") to $(_format_time "$BSS_FAILSAFE_END")]: nothing is enforced. Skipping."
   else
@@ -636,8 +656,11 @@ _maybe_terminate_root_shells() {
 # machine into BSS_SLEEP_MODE. There is intentionally NO force fallback - a
 # failed sleep just retries on the next tick (and a later shutdown zone, or the
 # wake limit, powers the machine off).
+# Optional NOTE: appended to the notification; with it, the first sleep in the
+# window gets only BSS_SLEEP_REGRACE (the lockscreen fallback: already warned).
 _run_sleep_sequence() {
   local -ri idx=$1
+  local -r note="${2:-}"
   _log "Entering SLEEP phase (mode: $BSS_SLEEP_MODE, zone $(_format_time "$(_min_to_hhmm "${ZONE_START[idx]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[idx]}")") ${ZONE_SRC[idx]})."
   _exit_if_emergency_override
   _sleep_state_update "$(_zone_window_id "$idx")"
@@ -654,7 +677,7 @@ _run_sleep_sequence() {
   # Full grace only the first time; after a wake just long enough for the
   # devices to come back up before suspending again.
   local -i grace=$BSS_SLEEP_GRACE
-  if [[ "$SLEEP_REENTRY" == true ]]; then
+  if [[ "$SLEEP_REENTRY" == true || -n "$note" ]]; then
     grace=${BSS_SLEEP_REGRACE:-30}
   fi
 
@@ -664,6 +687,7 @@ _run_sleep_sequence() {
     break) warning=" Session limit: break until $(_usage_until_text)." reason="session limit, break until $(_usage_until_text)" ;;
     daily) warning=" Daily limit reached: blocked until $(_format_time "${BSS_DAY_RESET:-05:00}")." reason="daily limit" ;;
   esac
+  [[ -n "$note" ]] && warning+=" ${note}" reason+=", ${note}"
   (( wake_limit > 0 && wakes > 0 )) && warning+=" Wake ${wakes}/${wake_limit}: at ${wake_limit} the machine powers off."
   _publish_action suspend "$grace" "$reason"
   _log "Notifying user. Sleep grace period: ${grace} seconds (wakes: ${wakes})"
@@ -684,6 +708,97 @@ _run_sleep_sequence() {
   # -i | --check-inhibitors=no: sleep despite inhibitors (e.g. Caffeine).
   _power_action "$BSS_SLEEP_MODE" -i || \
     _log_warn "systemctl ${BSS_SLEEP_MODE} returned non-zero; will retry next tick."
+}
+
+# Lockscreen sequence for zone IDX: lock the session once per occurrence of the
+# zone, keep it locked, and end every other session of the user. Unlocked
+# after that (or not lockable at all: no compositor, a TTY in front, the lock
+# hook missing) -> BSS_LOCKSCREEN_FALLBACK.
+_run_lockscreen_sequence() {
+  local -ri idx=$1
+  local id state session
+  id=$(_zone_window_id "$idx")
+  local -r id
+  local -r zone="zone $(_format_time "$(_min_to_hhmm "${ZONE_START[idx]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[idx]}")")"
+  RELEASE_BELOW=$BSS_LVL_LOCKSCREEN
+  _exit_if_emergency_override
+
+  if session=$(_locked_session); then
+    [[ "$(_lockscreen_state_get "$id")" == established ]] || {
+      _log "Lockscreen ${zone}: session ${session} is locked."
+      [[ "$(_screen_gate_state)" == on ]] \
+        || _log_warn "Screen gate is not in ${BSS_SCREEN_GATE_PAM:-$BSS_SCREEN_GATE_PAM_DEFAULT}: an unlock in this zone means ${BSS_LOCKSCREEN_FALLBACK}."
+      _lockscreen_state_set "$id" established
+    }
+    _terminate_other_sessions "$session"
+    return 0
+  fi
+
+  state=$(_lockscreen_state_get "$id")
+  if [[ -n "$state" ]]; then
+    _log_warn "Lockscreen ${zone}: session not locked (state: ${state})."
+    _lockscreen_fallback "$idx" "screen unlocked in the lockscreen zone."
+    return 0
+  fi
+
+  # First tick of this occurrence: warn, wait, lock.
+  _lockscreen_state_set "$id" requested
+  _publish_action lockscreen "$BSS_LOCK_GRACE" "$zone"
+  _log "Entering LOCKSCREEN phase (${zone}). Lock grace period: ${BSS_LOCK_GRACE} seconds."
+  _notify_user "Locking the screen in ${BSS_LOCK_GRACE} seconds (${zone}). Other sessions will be closed."
+  if (( BSS_LOCK_GRACE > 0 )); then
+    sleep "$BSS_LOCK_GRACE"
+    _exit_if_released
+    _exit_if_emergency_override
+  fi
+
+  if ! session=$(_locked_session); then
+    if ! session=$(_active_user_graphical_session); then
+      _log_warn "Lockscreen ${zone}: no graphical session of ${BSS_USER_NAME} in front, nothing to lock."
+      _lockscreen_fallback "$idx" "no lockable session."
+      return 0
+    fi
+    _log "Locking session ${session}."
+    _do loginctl lock-session "$session" || _log_warn "loginctl lock-session ${session} failed."
+    local -i waited=0
+    until _screen_locked; do
+      if (( waited >= LOCK_VERIFY_S )); then
+        _log_warn "Lockscreen ${zone}: the screen did not lock within ${LOCK_VERIFY_S} s (lock hook missing?)."
+        _lockscreen_fallback "$idx" "the screen could not be locked."
+        return 0
+      fi
+      sleep 1; waited+=1
+    done
+    session=$(_locked_session) || session=""
+  fi
+  _log "Lockscreen ${zone}: session ${session} is locked."
+  _lockscreen_state_set "$id" established
+  [[ -n "$session" ]] && _terminate_other_sessions "$session"
+  return 0
+}
+
+# Run BSS_LOCKSCREEN_FALLBACK for lockscreen zone IDX (NOTE: why).
+_lockscreen_fallback() {
+  local -ri idx=$1
+  local -r note=$2
+  if [[ "$BSS_LOCKSCREEN_FALLBACK" == shutdown ]]; then
+    _run_shutdown_sequence "lockscreen zone: ${note}"
+  else
+    _run_sleep_sequence "$idx" "$note"
+  fi
+}
+
+# End every interactive session of BSS_USER_NAME (TTY, ssh) except KEEP. Only
+# class user*: the systemd --user manager and background sessions stay.
+_terminate_other_sessions() {
+  local -r keep=$1
+  local id type class remote
+  while read -r id type class remote; do
+    [[ "$id" == "$keep" ]] && continue
+    [[ "$class" == user* ]] || continue
+    _log "Lockscreen zone: ending session ${id} (type ${type}, remote ${remote})."
+    _do loginctl terminate-session "$id" || _log_warn "loginctl terminate-session ${id} failed."
+  done < <(_user_sessions)
 }
 
 # Shutdown sequence: the original hard-shutdown ladder (graceful -> optional
@@ -808,13 +923,13 @@ _process_bedtime_request() {
   _do rm -f "$req"
 }
 
-# Notify about usage limits: once when a limit is reached and nothing suspends
-# right away (the sleep sequence explains itself otherwise), and BSS_WARN_BEFORE
-# minutes before anything suspends or powers off. One tick per minute, so each
+# Notify about usage limits: once when a limit is reached and nothing locks or
+# suspends right away (the sequences explain themselves otherwise), and
+# BSS_WARN_BEFORE minutes before anything locks, suspends or powers off. One tick per minute, so each
 # warning fires once without any state.
 _usage_warn() {
   local -ri level=$1
-  (( level < BSS_LVL_SUSPEND )) || return 0
+  (( level < BSS_LVL_LOCKSCREEN )) || return 0
   case "$USAGE_EVENT" in
     break) _notify_user "Session limit reached: break until $(_usage_until_text) ($(_level_name "$USAGE_SESSION_LVL"))." ;;
     daily) _notify_user "Daily limit reached: blocked until $(_format_time "${BSS_DAY_RESET:-05:00}") ($(_level_name "$USAGE_DAILY_LVL"))." ;;
@@ -880,6 +995,8 @@ main() {
     _run_shutdown_sequence "zone $(_format_time "$(_min_to_hhmm "${ZONE_START[idx]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[idx]}")")"
   elif (( level == BSS_LVL_SUSPEND )); then
     _run_sleep_sequence "$idx"
+  elif (( level == BSS_LVL_LOCKSCREEN )); then
+    _run_lockscreen_sequence "$idx"
   else
     _exit_if_released   # logs and exits 0
   fi

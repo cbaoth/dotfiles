@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# -*- mode: sh; sh-shell: bash; indent-tabs-mode: nil; tab-width: 2 -*-
+# vim: ft=bash:et:ts=2:sts=2:sw=2
+# code: language=bash insertSpaces=true tabSize=2
+# shellcheck shell=bash
+#
+# bedtime-lock-notice: render the lock screen background that says a bedtime block is active or coming up.
+#
+# swaylock shows no custom text and layer-shell surfaces (bedtime-overlay) stay
+# hidden behind the session lock, so the notice is an image: bin/sway-lock
+# passes the printed path to `swaylock -i`. The image is fixed at lock time, so
+# a block starting within NOTICE_AHEAD_S is announced as well (an idle lock
+# shortly before the block).
+#
+# Reads the status the root bedtime tick publishes every minute. Prints the PNG
+# path and exits 0 when there is something to say; prints nothing and exits 1
+# otherwise (no status, stale status, no block soon, rendering failed). Callers
+# must treat 1 as "lock as usual".
+#
+# Usage: bedtime-lock-notice [--text] [--status FILE] [--now EPOCH] [--size WxH]
+#   --text         print the two notice lines instead of rendering (tests)
+#   --status FILE  status file (default: $BSS_STATUS_FILE or /run/bedtime-shutdown/status)
+#   --now EPOCH    current time (tests)
+#   --size WxH     image size (default: the first active sway output)
+#
+# See also: bin/sway-lock, bin/bedtime-status,
+#   system-scripts/bedtime-shutdown/README.md ("Lockscreen zones")
+
+set -o nounset
+set -o pipefail
+
+# {{{ = CONSTANTS ============================================================
+declare -ri NOTICE_AHEAD_S=3600   # announce a block this long before it starts
+declare -ri MAX_AGE_S=180         # older status: say nothing rather than guess
+declare -ra BLOCK_LEVELS=(lockscreen suspend shutdown)
+declare -r FONT="DejaVu-Sans"
+declare -r FG="#ffb000" FG_SUB="#c8c8c8" BG="#000000"
+# }}} = CONSTANTS ============================================================
+
+usage() {
+  sed -n '/^# Usage:/,/^#$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+}
+
+is_block_level() {
+  local l
+  for l in "${BLOCK_LEVELS[@]}"; do [[ "$1" == "$l" ]] && return 0; done
+  return 1
+}
+
+# HH:MM (local) of an epoch.
+hhmm() { printf '%(%H:%M)T' "$1"; }
+
+# What happens in a block at LEVEL (the second line of the notice).
+consequence() {
+  case "$1" in
+    lockscreen)
+      if [[ "${S[SCREEN_GATE]:-off}" == on ]]; then
+        printf 'Unlocking is disabled during the block. Services keep running.'
+      else
+        printf 'Unlocking during the block ends in %s. Services keep running.' "${S[LOCKSCREEN_FALLBACK]:-suspend}"
+      fi
+      ;;
+    suspend) printf 'The PC goes to sleep during the block.' ;;
+    *) printf 'The PC powers off during the block.' ;;
+  esac
+}
+
+# Set TITLE and SUB from the status (assoc array S), or fail.
+notice_text() {
+  local -ri now=$1
+  local -r level="${S[NOW_LEVEL]:-none}"
+  if is_block_level "$level"; then
+    TITLE="Blocked until ${S[NOW_UNTIL]:-the block ends}"
+    [[ -n "${S[NOW_UNTIL]:-}" ]] || TITLE="Block active"
+    SUB=$(consequence "$level")
+    return 0
+  fi
+
+  local -i at=${S[NEXT_AT]:-0}
+  local -r next="${S[NEXT_LEVEL]:-}" reason="${S[NEXT_REASON]:-}"
+  if is_block_level "$next" && (( at > now && at - now <= NOTICE_AHEAD_S )); then
+    TITLE="Block at $(hhmm "$at") (${next})"
+    SUB="${reason:+${reason^}. }$(consequence "$next")"
+    return 0
+  fi
+  return 1
+}
+
+# WxH of the first active sway output, or fail.
+output_size() {
+  swaymsg -t get_outputs -r 2>/dev/null \
+    | jq -er 'first(.[] | select(.active) | "\(.current_mode.width)x\(.current_mode.height)")' 2>/dev/null
+}
+
+# render SIZE OUT: write the notice image.
+render() {
+  local -r size=$1 out=$2
+  local -i h=${size#*x}
+  local -ri title_pt=$(( h / 16 )) sub_pt=$(( h / 40 ))
+  local -ri title_y=$(( -h * 30 / 100 )) sub_y=$(( -h * 20 / 100 ))
+  magick -size "$size" "xc:${BG}" -gravity center -font "$FONT" \
+    -fill "$FG" -pointsize "$title_pt" -annotate "+0${title_y}" "$TITLE" \
+    -fill "$FG_SUB" -pointsize "$sub_pt" -annotate "+0${sub_y}" "$SUB" \
+    "$out" 2>/dev/null
+}
+
+main() {
+  local text_only=false status="${BSS_STATUS_FILE:-/run/bedtime-shutdown/status}" now="" size=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --text) text_only=true ;;
+      --status) status=${2:?--status needs a file}; shift ;;
+      --now) now=${2:?--now needs an epoch}; shift ;;
+      --size) size=${2:?--size needs WxH}; shift ;;
+      -h|--help) usage; return 0 ;;
+      *) echo "bedtime-lock-notice: unknown option: $1" >&2; return 2 ;;
+    esac
+    shift
+  done
+  [[ "$now" =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+
+  [[ -r "$status" ]] || return 1
+  declare -gA S=()
+  local k v
+  while IFS='=' read -r k v; do
+    [[ -z "$k" || "$k" == \#* ]] && continue
+    S["$k"]="$v"
+  done < "$status"
+  [[ "${S[UPDATED]:-}" =~ ^[0-9]+$ ]] || return 1
+  (( now - S[UPDATED] <= MAX_AGE_S )) || return 1
+
+  declare -g TITLE="" SUB=""
+  notice_text "$now" || return 1
+  if [[ "$text_only" == true ]]; then
+    printf '%s\n%s\n' "$TITLE" "$SUB"
+    return 0
+  fi
+
+  [[ -n "$size" ]] || size=$(output_size) || return 1
+  [[ "$size" =~ ^[0-9]+x[0-9]+$ ]] || return 1
+  local -r dir="${XDG_RUNTIME_DIR:-/tmp}/bedtime"
+  [[ -d "$dir" ]] || mkdir -m 0700 "$dir" || return 1
+  # Cached by content: the same notice is rendered once.
+  local key
+  key=$(printf '%s\n%s\n%s\n' "$size" "$TITLE" "$SUB" | md5sum) || return 1
+  local -r out="${dir}/lock-notice-${key%% *}.png"
+  if [[ ! -s "$out" ]]; then
+    if ! { render "$size" "${out}.tmp.png" && mv -f "${out}.tmp.png" "$out"; }; then
+      rm -f "${out}.tmp.png"
+      return 1
+    fi
+  fi
+  printf '%s\n' "$out"
+}
+
+main "$@"

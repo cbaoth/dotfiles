@@ -27,10 +27,16 @@
 # It also stops a running voice-note recording first, so every lock path (and
 # suspend, via before-sleep) ends one.
 #
+# While a bedtime block is active or starts within the hour, the background is
+# a notice image from bedtime-lock-notice ("Blocked until 13:00", and whether
+# unlocking is disabled or ends in suspend), so an unlock attempt in the block
+# is never a surprise. Bounded and optional: no notice, or any failure, locks
+# exactly as before.
+#
 # Usage: sway-lock [SWAYLOCK_ARGS...]   (default: -c 000000; -f and the layout
 #        indicator options are always set)
 #
-# See also: bin/lock-secrets, bin/unlock-secrets,
+# See also: bin/lock-secrets, bin/unlock-secrets, bin/bedtime-lock-notice,
 #   docs/troubleshooting/secret-stores-locked-after-resume.md
 
 SCRIPT_DIR="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
@@ -67,6 +73,13 @@ main() {
 
   # Bounded: a hanging swaymsg must never keep the screen from locking.
   timeout 2 "${SCRIPT_DIR}/kbd-layout-toggle" reset
+
+  # Bedtime block notice as the background (bounded: never delays the lock by
+  # more than a moment; rendered images are cached).
+  local notice=""
+  if notice=$(timeout 3 "${SCRIPT_DIR}/bedtime-lock-notice" 2>/dev/null) && [[ -s "${notice}" ]]; then
+    args+=(-i "${notice}" -s fill)
+  fi
 
   # -f: return once the lock surface is up, so callers can chain on it
   # (`sway-lock && systemctl suspend`, swayidle before-sleep).

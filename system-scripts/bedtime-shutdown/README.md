@@ -39,8 +39,8 @@ Every enforced time window is one line in `BSS_ZONES`: `START END LEVEL
 
 ```bash
 BSS_ZONES=(
-  "12:00 14:00 suspend"                # lunch break
-  "16:30 18:30 suspend"                # off the PC between work and evening
+  "12:00 13:00 lockscreen"             # lunch break (services stay up)
+  "17:00 18:00 lockscreen"             # off the PC between work and evening
   "17:00 09:00 locked"                 # no redeploy/unlock in the evening + morning
   "19:00 07:00 nosudo   tag=sudo"      # bedtime-sudo-extra: +BSS_PAM_SUDO_DELTA
   "21:00 07:00 nologin"
@@ -57,6 +57,7 @@ BSS_DAY_RESET="05:00"   # day boundary for the allowance ledger (and daily usage
 | `locked` | Tamper protection: no `bedtime-unlock`, `install.sh` redeploy or `uninstall.sh` (see [Tamper protection](#-tamper-protection)). |
 | `nosudo` | `sudo` denied via pam_time; interactive root shells are killed (if `BSS_KILL_ROOT_SHELLS` is on). |
 | `nologin` | Every new login denied (TTY, ssh). Unlocking the screen is unaffected: `/etc/pam.d/swaylock` has no account stack. |
+| `lockscreen` | The session is locked once and must stay locked; every other session of the user (TTY, ssh) is ended. Unlocked, or not lockable at all → `BSS_LOCKSCREEN_FALLBACK`. The machine stays on, so services keep running (see [Lockscreen zones](#lockscreen-zones)). |
 | `suspend` | The machine is put to sleep (`BSS_SLEEP_MODE`), and re-slept after every wake. |
 | `shutdown` | The machine is powered off (the ladder in *How it works*). |
 
@@ -69,8 +70,9 @@ BSS_DAY_RESET="05:00"   # day boundary for the allowance ledger (and daily usage
   (see [Allowance](#-allowance-bounded-extra-time)). A shift that reaches the
   zone's end disables that zone for the day.
 - **`bedtime-status`** (user command, no sudo) shows the active level, the next
-  suspend/shutdown, the usage counters and today's zones with grants applied;
-  `-a` also lists the zones already over.
+  lock/suspend/shutdown, the usage counters and today's zones with grants
+  applied; `-a` also lists the zones already over. It warns when a lockscreen
+  zone is configured but the [screen gate](#screen-gate-optional-manual) is not.
 
 ## Suspend zones
 
@@ -98,6 +100,64 @@ systemd version that supports it, symmetric with the shutdown path's
 > — that is out of scope here. The mode keyword is accepted; the prerequisites
 > are your responsibility.
 
+## Lockscreen zones
+
+For blocks during the day in which the machine should stay up (GPU services
+such as an LLM or TTS server used from another device) but the desk should not
+be used. Per occurrence of the zone:
+
+1. **Lock once.** After the `BSS_WARN_BEFORE` warnings, the zone's first tick
+   notifies, waits `BSS_LOCK_GRACE` seconds and locks the session through logind
+   (`loginctl lock-session`). swayidle runs the lock screen on that signal (its
+   `lock` hook in `home/.config/sway/config.d/90-launch-apps.conf`). A session
+   that is already locked (idle lock, woken from a suspend) counts as locked.
+2. **Stay locked.** Every tick checks that seat0's active session is the user's
+   wayland session and that the `BSS_LOCK_SCREEN_EXE` process runs inside that
+   session. Any other session of the user (TTY logins, ssh) is ended; the
+   systemd user manager and background sessions are left alone. New logins
+   are denied anyway (the level includes `nologin`).
+3. **Fallback.** Once the zone has locked (or tried to), a tick that finds the
+   session unlocked runs `BSS_LOCKSCREEN_FALLBACK` (`suspend`, or `shutdown`).
+   This covers every way out of the lock screen, not just the password: a VT
+   switch to a getty, a reboot into a TTY, a session without a compositor or
+   without swayidle (the lock never engages). There is no second first lock;
+   the state is kept in `/var/lib/bedtime-shutdown/lockscreen.state`, so a
+   reboot does not reset it. The suspend fallback uses the short
+   `BSS_SLEEP_REGRACE` and the wake limit, and since the screen is locked
+   before sleeping, a wake into the lock screen keeps the machine up.
+
+- **The lock screen tells you.** While a block is active, or starts within the
+  hour, `bin/sway-lock` shows a notice as the background (`bin/bedtime-lock-notice`
+  renders it from the status file): when the block ends, and whether unlocking
+  is disabled (gate) or ends in the fallback (no gate). It is fixed at lock
+  time; without a notice the lock screen looks as before.
+- **Locked time is a break** for the usage limits, like before.
+- **Not covered:** streaming the desktop (e.g. Sunshine) streams the lock
+  screen; see `docs/TODO.md`.
+
+### Screen gate (optional, manual)
+
+Without it, the right password unlocks the screen in a lockscreen zone, and
+the next tick (within a minute) runs the fallback: the services are gone until
+you wake the machine again. With the gate, the lock screen refuses the
+password while the status says `lockscreen` or higher, so a habitual unlock
+attempt is harmless.
+
+`install.sh script` (and `all`) deploys `/opt/bin/bedtime-screen-gate`. Adding it
+to the lock screen's PAM file is a manual step on purpose (pam.d is never
+edited by a script here). In `/etc/pam.d/swaylock`, add as the first line:
+
+    auth requisite pam_exec.so quiet /opt/bin/bedtime-screen-gate
+
+- **Fails open:** a missing, unreadable or stale status file (older than 3 min,
+  i.e. the tick is not running) allows the unlock, and the failsafe window
+  writes `none`. The gate never keeps you out of your session for good.
+- **Check:** `bedtime-status` (warning line) or `SCREEN_GATE=on|off` in
+  `/run/bedtime-shutdown/status`. Test it outside a zone first: lock, unlock.
+- **Before removing the gate binary,** remove that PAM line: a PAM stack that
+  calls a missing program fails, and the screen would no longer unlock.
+  `uninstall.sh` keeps the binary while the line is there.
+
 ## Usage limits (session break + daily cap)
 
 Clock zones alone do not stop a six-hour stretch at the PC. A usage counter,
@@ -110,7 +170,7 @@ BSS_SESSION_LEVEL="suspend"  # level of the forced break
 BSS_DAILY_MAX=360            # minutes of use per day (from BSS_DAY_RESET), 0 = off
 BSS_DAILY_LEVEL="suspend"    # level from the daily limit until BSS_DAY_RESET
 BSS_LIMIT_NOSUDO_BEFORE=15   # sudo denied in the last 15 min before a limit
-BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything suspends
+BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything locks or suspends
 ```
 
 - **What counts:** all time between two ticks, idle time included. A pause is
@@ -120,13 +180,12 @@ BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything suspends
   suspend counter decides, which can lag behind the first tick after a resume.
   Locked: a gap between two ticks that both saw a `BSS_LOCK_SCREEN_EXE` process
   (default `/usr/bin/swaylock`, matched by its `/proc` exe) of
-  `BSS_USER_NAME`. A stopped timer is not a pause: the next tick counts the
+  `BSS_USER_NAME`, running in the session that is on screen (seat0's active
+  wayland session). A stopped timer is not a pause: the next tick counts the
   whole gap.
-- **Known gap:** the lock check proves the real lock binary runs as the user,
-  not that it locks the visible session (see `docs/TODO.md`).
 - **New session:** after the forced break, or after being away (asleep, off
-  and locked add up) for `BSS_SESSION_BREAK` minutes or more (a suspend zone
-  like the lunch break counts). A reboot alone keeps the session and a running
+  and locked add up) for `BSS_SESSION_BREAK` minutes or more (a suspend or
+  lockscreen zone like the lunch break counts). A reboot alone keeps the session and a running
   break.
 - **Reached limits become zones** (`break`, `daily`, and `limit` for the
   nosudo lead-in), so PAM, the root-shell kill, tamper protection, suspend and
@@ -219,6 +278,8 @@ Key settings to customize:
 - **`BSS_GRACE_PERIOD_SYSTEM`**: Time to gracefully shutdown before forced power-off (shipped: `180` s / 3 min)
 
 - **`BSS_SLEEP_MODE` / `BSS_SLEEP_GRACE`**: How and after which grace suspend zones sleep (shipped: `suspend`, 180 s)
+
+- **`BSS_LOCK_GRACE` / `BSS_LOCKSCREEN_FALLBACK`**: Grace before a lockscreen zone locks, and what an unlocked session gets there (shipped: 60 s, `suspend`)
 
 > [!IMPORTANT]
 > Check every zone at level `nologin` or higher before deploying: it locks you out of new logins at that time. Run `bedtime-status -a` after a deploy to see the effective zones.
@@ -338,7 +399,7 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 
 - `BSS_GRACE_PERIOD_SYSTEM`: Grace period in seconds between graceful and forced poweroff (default: 180, set to 0 to disable forced fallback)
 
-- `BSS_ZONES`: Enforced windows, one `"START END LEVEL [tag=NAME]"` line each. Levels: `locked`, `nosudo`, `nologin`, `suspend`, `shutdown` (cumulative, strictest wins). See *Zones* at the top.
+- `BSS_ZONES`: Enforced windows, one `"START END LEVEL [tag=NAME]"` line each. Levels: `locked`, `nosudo`, `nologin`, `lockscreen`, `suspend`, `shutdown` (cumulative, strictest wins). See *Zones* at the top.
 
 - `BSS_DAY_RESET`: Day boundary (HH:MM) for allowance grants and the daily usage limit (default: `05:00`).
 
@@ -348,16 +409,20 @@ The script uses a configuration file (default: `/etc/bedtime-shutdown.conf`) wit
 
 - `BSS_SLEEP_REGRACE`: Grace period in seconds before sleeping **again** in the same zone, after a wake or reboot (default: 30). Short on purpose, but long enough for WiFi/Bluetooth to come back up.
 
+- `BSS_LOCK_GRACE`: Seconds between the notification and the lock in a lockscreen zone (default: 60).
+
+- `BSS_LOCKSCREEN_FALLBACK`: What an unlocked (or unlockable) session in a lockscreen zone gets — `suspend` | `shutdown` (default and fallback for an unknown value: `suspend`).
+
 - `BSS_WAKE_LIMIT` / `BSS_WAKE_LIMIT_MINUTES`: That many wakes (any source, reboots included) within that many minutes of the same suspend zone power the machine off without grace (defaults: `0` = off / 15). Wakes are detected via the kernel's suspend counter (`/sys/power/suspend_stats/success`) plus the boot id, so a failed suspend does not count. Verified with `suspend` only; plain `hibernate` may not update that counter, so wakes might not be counted there.
 
 - `BSS_SESSION_MAX` / `BSS_SESSION_BREAK` / `BSS_SESSION_LEVEL`: Session limit in minutes of use (0 = off), the forced break after it, and the break's level (defaults: 0 / 30 / `suspend`). See *Usage limits* at the top.
-- `BSS_LOCK_SCREEN_EXE`: Lock screen binary; time behind it is not use (default: `/usr/bin/swaylock`, `""` = locked time counts).
+- `BSS_LOCK_SCREEN_EXE`: Lock screen binary; time behind it is not use, and it is what lockscreen zones check for (default: `/usr/bin/swaylock`, `""` = locked time counts, and lockscreen zones always fall back).
 
 - `BSS_DAILY_MAX` / `BSS_DAILY_LEVEL`: Daily limit in minutes of use (0 = off) and the level until the next `BSS_DAY_RESET` (defaults: 0 / `suspend`).
 
 - `BSS_LIMIT_NOSUDO_BEFORE`: Deny sudo this many minutes before a usage limit (default: 0 = off).
 
-- `BSS_WARN_BEFORE`: Minutes before a suspend/shutdown to notify, space separated (default: `"10 3 1"`, `""` = off).
+- `BSS_WARN_BEFORE`: Minutes before a lock/suspend/shutdown to notify, space separated (default: `"10 3 1"`, `""` = off).
 
 - `BSS_PAM_BLOCK`: Optional extra `time.conf` lines, written verbatim after the zone rules (default: empty).
 
@@ -480,7 +545,8 @@ sudo chattr +i /opt/bin/bedtime-shutdown.sh
 Zones at level `nosudo` and higher are enforced through pam_time
 (`/etc/security/time.conf`). Re-arm and the tick write those rules for you (see
 [PAM re-assert](#-pam-re-assert-managed-block)); the one manual step is enabling
-the PAM module.
+the PAM module. The optional [screen gate](#screen-gate-optional-manual) for
+lockscreen zones is a second, separate PAM line.
 
 Edit `/etc/pam.d/common-account` and add the following line near the beginning:
 
@@ -556,7 +622,7 @@ per zone at level `nosudo` or higher:
 ```
 # >>> bedtime-rearm managed >>> DO NOT EDIT BELOW THIS LINE
 ...
-*;    *; <user>; !Al1200-1400     # suspend zone 12:00-14:00 (implies nologin)
+*;    *; <user>; !Al1200-1300     # lockscreen zone 12:00-13:00 (implies nologin)
 sudo; *; <user>; !Al1900-0700     # nosudo zone 19:00-07:00
 *;    *; <user>; !Al2100-0700     # nologin zone 21:00-07:00
 # <<< bedtime-rearm managed <<<

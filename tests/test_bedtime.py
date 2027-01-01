@@ -79,6 +79,9 @@ BSS_ALLOWANCE_LEDGER={t}/ledger
 BSS_STATUS_FILE={t}/status
 BSS_ALLOWANCE_REQUEST_DIR={t}/req
 BSS_SLEEP_STATE_FILE={t}/sleep.state
+BSS_LOCKSCREEN_STATE_FILE={t}/lockscreen.state
+BSS_SCREEN_GATE_PAM={t}/swaylock.pam
+BSS_LOCK_GRACE=0
 BSS_USAGE_STATE_FILE={t}/usage.state
 BSS_SLEEP_GRACE=0
 BSS_SLEEP_REGRACE=0
@@ -93,7 +96,8 @@ BSS_DAILY_MAX=360
         )
         return path
 
-    def env(self, at: int, marker: str = "boot:0") -> dict[str, str]:
+    def env(self, at: int, marker: str = "boot:0", **extra: str) -> dict[str, str]:
+        """Test environment; EXTRA overrides it (e.g. BSS_TEST_LOCKED="1")."""
         return {
             "PATH": f"{self.stub}:/usr/bin:/bin",
             "HOME": str(self.tmp),
@@ -101,9 +105,14 @@ BSS_DAILY_MAX=360
             "BSS_TEST_EPOCH": str(at),
             "BSS_TEST_MARKER": marker,
             "BSS_TEST_LOCKED": "0",
+            # one sway session (id 1) on screen; no real loginctl
+            "BSS_TEST_SESSIONS": "1:wayland:user:no",
+            "BSS_TEST_ACTIVE_SESSION": "1",
+            "BSS_TEST_LOCK_WAIT": "0",
+            **extra,
         }
 
-    def lib(self, code: str, at: int, marker: str = "boot:0", dry: bool = False) -> str:
+    def lib(self, code: str, at: int, marker: str = "boot:0", dry: bool = False, **extra: str) -> str:
         """Source lib + config, run CODE, return stdout."""
         conf = self.conf
         script = f"""set -euo pipefail
@@ -113,7 +122,7 @@ source {conf}
 {code}
 """
         result = subprocess.run(
-            ["bash", "-c", script], env=self.env(at, marker), capture_output=True, text=True, check=False
+            ["bash", "-c", script], env=self.env(at, marker, **extra), capture_output=True, text=True, check=False
         )
         assert result.returncode == 0, result.stderr + result.stdout
         return result.stdout
@@ -121,11 +130,11 @@ source {conf}
     def level(self, at: int) -> str:
         return self.lib('_allowance_load; _zones_load; _zone_level_now; _level_name "$ZONE_LVL"', at).strip()
 
-    def tick(self, at: int, marker: str = "boot:0") -> str:
+    def tick(self, at: int, marker: str = "boot:0", **extra: str) -> str:
         """Run the tick (--dry-run), return its combined output."""
         result = subprocess.run(
             ["bash", str(TICK), "-c", str(self.conf), "--dry-run"],
-            env=self.env(at, marker),
+            env=self.env(at, marker, **extra),
             capture_output=True,
             text=True,
             check=False,
@@ -153,10 +162,11 @@ def bt(tmp_path: Path) -> Bedtime:
     ("hhmm", "expected"),
     [
         ("10:30", "none"),
-        ("12:00", "suspend"),
-        ("13:29", "suspend"),
-        ("13:30", "none"),
-        ("16:45", "suspend"),  # suspend wins over the 17:00 locked zone
+        ("12:00", "lockscreen"),
+        ("12:59", "lockscreen"),
+        ("13:00", "none"),
+        ("16:59", "none"),
+        ("17:30", "lockscreen"),  # lockscreen wins over the 17:00 locked zone
         ("18:30", "locked"),
         ("19:30", "nosudo"),
         ("21:30", "nologin"),
@@ -216,8 +226,8 @@ def test_window_id_stable_within_zone_and_across_midnight(bt: Bedtime) -> None:
 def test_pam_rules_from_zones(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _reassert_pam >/dev/null", epoch("11:00"))
     assert bt.pam_rules() == [
-        f"*; *; {USER}; !Al1200-1330",
-        f"*; *; {USER}; !Al1630-1800",
+        f"*; *; {USER}; !Al1200-1300",  # lockscreen includes nologin
+        f"*; *; {USER}; !Al1700-1800",
         f"sudo; *; {USER}; !Al1900-0700",
         f"*; *; {USER}; !Al2100-0700",
         f"*; *; {USER}; !Al2200-0700",
@@ -292,8 +302,8 @@ def test_bedtime_request_denied_inside_tagged_zone(bt: Bedtime) -> None:
 @pytest.mark.parametrize(
     ("hhmm", "active"),
     [
-        ("16:29", False),
-        ("16:30", True),
+        ("16:59", False),
+        ("17:00", True),
         ("18:30", True),
         ("08:59", True),
         ("09:30", False),
@@ -310,7 +320,7 @@ def test_tamper_refuse_names_end(bt: Bedtime) -> None:
     out = bt.lib('_tamper_refuse "unlock" 2>&1', epoch("17:30"))
     assert "until 09:00" in out  # locked through the night up to the failsafe
     out = bt.lib('_tamper_refuse "unlock" 2>&1', epoch("12:30"))
-    assert "until 13:30" in out
+    assert "until 13:00" in out
 
 
 # }}} - Tamper ---------------------------------------------------------------
@@ -320,7 +330,8 @@ def test_tamper_refuse_names_end(bt: Bedtime) -> None:
 @pytest.mark.parametrize(
     ("hhmm", "action"),
     [
-        ("12:30", "systemctl suspend -i"),
+        ("12:30", "systemctl suspend -i"),  # lockscreen: the stubbed lock never engages -> fallback
+        ("22:05", "systemctl suspend -i"),
         ("22:20", "systemctl poweroff --ignore-inhibitors"),
         ("10:30", None),
         ("09:30", None),
@@ -512,10 +523,10 @@ def test_nosudo_before_limit_is_stable(bt: Bedtime) -> None:
 @pytest.mark.parametrize(
     ("hhmm", "session_min", "at", "expected"),
     [
-        ("11:50", 0, "12:00", "10 suspend zone 12:00-13:30"),
-        ("11:57", 0, "12:00", "3 suspend zone 12:00-13:30"),
+        ("11:50", 0, "12:00", "10 lockscreen zone 12:00-13:00"),
+        ("11:57", 0, "12:00", "3 lockscreen zone 12:00-13:00"),
         ("14:30", 110, "14:40", "10 suspend session limit, then a 30 min break"),
-        ("16:25", 110, "16:30", "5 suspend zone 16:30-18:00"),  # the earlier one wins
+        ("16:55", 110, "17:00", "5 lockscreen zone 17:00-18:00"),  # the earlier one wins
     ],
 )
 def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, at: str, expected: str) -> None:
@@ -527,20 +538,20 @@ def test_next_rise(bt: Bedtime, hhmm: str, session_min: int, at: str, expected: 
 def test_status_publishes_next_and_action(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _write_status", epoch("11:20"))
     status = (bt.tmp / "status").read_text()
-    assert f"NEXT_AT={epoch('12:00')}\nNEXT_LEVEL=suspend\nNEXT_REASON=zone 12:00-13:30\n" in status
+    assert f"NEXT_AT={epoch('12:00')}\nNEXT_LEVEL=lockscreen\nNEXT_REASON=zone 12:00-13:00\n" in status
     assert "ACTION=\nACTION_AT=\n" in status
     bt.lib(
-        "_allowance_load; _zones_load; STATUS_ACTION=suspend "
-        'STATUS_ACTION_AT=123 STATUS_ACTION_REASON="zone 12:00-13:30"; _write_status',
+        "_allowance_load; _zones_load; STATUS_ACTION=lockscreen "
+        'STATUS_ACTION_AT=123 STATUS_ACTION_REASON="zone 12:00-13:00"; _write_status',
         epoch("12:00"),
     )
     status = (bt.tmp / "status").read_text()
-    assert "NEXT_AT=\n" in status  # already inside a suspend zone
-    assert "ACTION=suspend\nACTION_AT=123\nACTION_REASON=zone 12:00-13:30\n" in status
+    assert "NEXT_AT=\n" in status  # already inside a lockscreen zone
+    assert "ACTION=lockscreen\nACTION_AT=123\nACTION_REASON=zone 12:00-13:00\n" in status
 
 
 def test_tick_warns_before_suspend(bt: Bedtime) -> None:
-    assert "Warning: suspend in 10 min (zone 12:00-13:30)" in bt.tick(epoch("11:50"))
+    assert "Warning: lockscreen in 10 min (zone 12:00-13:00)" in bt.tick(epoch("11:50"))
     assert "Warning:" not in bt.tick(epoch("11:51"))
     assert "Warning: suspend in 1 min (zone 22:00-07:00)" in bt.tick(epoch("21:59"))
     assert "Warning:" not in bt.tick(epoch("22:05"))  # already suspending: no countdown
@@ -562,6 +573,207 @@ def test_usage_off_when_limits_zero(bt: Bedtime) -> None:
 # }}} - Usage limits ---------------------------------------------------------
 
 
+# {{{ - Lockscreen zones -----------------------------------------------------
+LOCK_WINDOW = f"{DAY:%Y-%m-%d}T1200-static"  # _zone_window_id of the 12:00 zone
+GATE_LINE = "auth requisite pam_exec.so quiet /opt/bin/bedtime-screen-gate\n"
+
+
+def test_lockscreen_first_tick_locks_then_falls_back_if_it_does_not_engage(bt: Bedtime) -> None:
+    out = bt.tick(epoch("12:00"))
+    assert "would: loginctl lock-session 1" in out
+    assert "did not lock within" in out
+    assert "Would execute: systemctl suspend -i" in out
+
+
+def test_lockscreen_already_locked_ends_other_sessions(bt: Bedtime) -> None:
+    sessions = "1:wayland:user:no 3:tty:user:no 5:tty:user:yes 7:unspecified:manager:no 9:tty:background:no"
+    out = bt.tick(epoch("12:20"), BSS_TEST_LOCKED="1", BSS_TEST_SESSIONS=sessions)
+    assert "session 1 is locked" in out
+    assert "would: loginctl terminate-session 3" in out
+    assert "would: loginctl terminate-session 5" in out
+    for kept in ("1", "7", "9"):
+        assert f"terminate-session {kept}\n" not in out
+    assert "lock-session" not in out
+    assert "Would execute" not in out  # machine stays on
+    assert "Screen gate is not in" in out  # gate missing: warned once per window
+
+
+def test_lockscreen_gate_present_no_warning(bt: Bedtime) -> None:
+    (bt.tmp / "swaylock.pam").write_text(GATE_LINE + "auth sufficient pam_unix.so\n")
+    out = bt.tick(epoch("12:20"), BSS_TEST_LOCKED="1")
+    assert "Screen gate is not in" not in out
+
+
+@pytest.mark.parametrize("state", ["established", "requested"])
+def test_lockscreen_unlocked_after_first_lock_falls_back(bt: Bedtime, state: str) -> None:
+    (bt.tmp / "lockscreen.state").write_text(f"{LOCK_WINDOW} {state}\n")
+    out = bt.tick(epoch("12:20"))
+    assert f"session not locked (state: {state})" in out
+    assert "lock-session" not in out  # no second first lock
+    assert "Would execute: systemctl suspend -i" in out
+
+
+def test_lockscreen_state_of_another_window_is_ignored(bt: Bedtime) -> None:
+    (bt.tmp / "lockscreen.state").write_text("2026-12-13T1200-static established\n")
+    assert "would: loginctl lock-session 1" in bt.tick(epoch("12:20"))
+
+
+def test_lockscreen_fallback_shutdown(bt: Bedtime) -> None:
+    bt.extra = 'BSS_LOCKSCREEN_FALLBACK="shutdown"'
+    (bt.tmp / "lockscreen.state").write_text(f"{LOCK_WINDOW} established\n")
+    out = bt.tick(epoch("12:20"))
+    assert "Would execute: systemctl poweroff --ignore-inhibitors" in out
+    assert "systemctl suspend" not in out
+
+
+def test_lockscreen_invalid_fallback_means_suspend(bt: Bedtime) -> None:
+    bt.extra = 'BSS_LOCKSCREEN_FALLBACK="off"'
+    (bt.tmp / "lockscreen.state").write_text(f"{LOCK_WINDOW} established\n")
+    out = bt.tick(epoch("12:20"))
+    assert "Invalid BSS_LOCKSCREEN_FALLBACK" in out
+    assert "Would execute: systemctl suspend -i" in out
+
+
+@pytest.mark.parametrize(
+    ("active", "sessions"),
+    [
+        ("", "1:wayland:user:no"),  # nothing on screen (e.g. a getty)
+        ("2", "1:wayland:user:no 2:tty:user:no"),  # a TTY login in front
+    ],
+)
+def test_lockscreen_nothing_lockable_falls_back(bt: Bedtime, active: str, sessions: str) -> None:
+    out = bt.tick(epoch("12:00"), BSS_TEST_ACTIVE_SESSION=active, BSS_TEST_SESSIONS=sessions)
+    assert "nothing to lock" in out
+    assert "lock-session" not in out
+    assert "Would execute: systemctl suspend -i" in out
+
+
+@pytest.mark.parametrize(
+    ("active", "sessions", "expected"),
+    [
+        ("1", "1:wayland:user:no", "1"),
+        ("2", "1:wayland:user:no 2:tty:user:no", "no"),  # lock screen runs, but a TTY is in front
+        ("", "1:wayland:user:no", "no"),
+        ("4", "1:wayland:user:no", "no"),  # someone else's session in front
+    ],
+)
+def test_locked_session_must_be_on_screen(bt: Bedtime, active: str, sessions: str, expected: str) -> None:
+    out = bt.lib(
+        "_locked_session || echo no",
+        epoch("12:00"),
+        BSS_TEST_LOCKED="1",
+        BSS_TEST_ACTIVE_SESSION=active,
+        BSS_TEST_SESSIONS=sessions,
+    )
+    assert out.strip() == expected
+
+
+def test_status_now_level_until_and_gate(bt: Bedtime) -> None:
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
+    status = (bt.tmp / "status").read_text()
+    assert "NOW_LEVEL=lockscreen\nNOW_UNTIL=13:00\nSCREEN_GATE=off\nLOCKSCREEN_FALLBACK=suspend\n" in status
+    (bt.tmp / "swaylock.pam").write_text(GATE_LINE)
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("09:30"))
+    status = (bt.tmp / "status").read_text()
+    assert "NOW_LEVEL=none\nNOW_UNTIL=\nSCREEN_GATE=on\n" in status  # failsafe: nothing enforced
+
+
+def test_status_until_spans_adjacent_zones(bt: Bedtime) -> None:
+    bt.extra = 'BSS_ZONES=("12:00 13:00 lockscreen" "13:00 13:30 suspend" "13:30 14:00 nologin")'
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:10"))
+    assert "NOW_UNTIL=13:30\n" in (bt.tmp / "status").read_text()
+
+
+# }}} - Lockscreen zones -----------------------------------------------------
+
+
+# {{{ - Screen gate + lock notice --------------------------------------------
+GATE = MODULE / "bedtime-screen-gate"
+NOTICE = Path(__file__).resolve().parent.parent / "bin" / "bedtime-lock-notice"
+
+
+def gate(path: Path, now: int) -> int:
+    return subprocess.run(
+        ["bash", str(GATE), str(path), str(now)], env={"PATH": "/usr/bin:/bin"}, check=False
+    ).returncode
+
+
+@pytest.mark.parametrize(
+    ("content", "age", "rc"),
+    [
+        ("NOW_LEVEL=lockscreen", 30, 1),
+        ("NOW_LEVEL=suspend", 30, 1),
+        ("NOW_LEVEL=shutdown", 30, 1),
+        ("NOW_LEVEL=nologin", 30, 0),
+        ("NOW_LEVEL=none", 30, 0),
+        ("NOW_LEVEL=lockscreen", 181, 0),  # stale: the tick is not running -> fail open
+        ("", 30, 0),  # older status without NOW_LEVEL
+    ],
+)
+def test_screen_gate(tmp_path: Path, content: str, age: int, rc: int) -> None:
+    status = tmp_path / "status"
+    status.write_text(f"UPDATED={NOW - age}\n{content}\n")
+    assert gate(status, NOW) == rc
+
+
+def test_screen_gate_missing_status_allows(tmp_path: Path) -> None:
+    assert gate(tmp_path / "missing", NOW) == 0
+
+
+def test_screen_gate_reads_real_status(bt: Bedtime) -> None:
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
+    assert gate(bt.tmp / "status", epoch("12:30")) == 1
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("13:00"))
+    assert gate(bt.tmp / "status", epoch("13:00")) == 0
+
+
+def notice(status: Path, now: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(NOTICE), "--text", "--status", str(status), "--now", str(now)],
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("hhmm", "gate_on", "expected"),
+    [
+        ("12:30", True, "Blocked until 13:00\nUnlocking is disabled during the block. Services keep running.\n"),
+        ("12:30", False, "Blocked until 13:00\nUnlocking during the block ends in suspend. Services keep running.\n"),
+        (
+            "11:30",
+            True,
+            "Block at 12:00 (lockscreen)\nZone 12:00-13:00. Unlocking is disabled during the block. Services keep running.\n",
+        ),
+        ("21:30", True, "Block at 22:00 (suspend)\nZone 22:00-07:00. The PC goes to sleep during the block.\n"),
+        ("22:05", True, "Blocked until 07:00\nThe PC goes to sleep during the block.\n"),
+        ("10:30", True, None),  # next block more than an hour away
+    ],
+)
+def test_lock_notice_text(bt: Bedtime, hhmm: str, gate_on: bool, expected: str | None) -> None:
+    if gate_on:
+        (bt.tmp / "swaylock.pam").write_text(GATE_LINE)
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch(hhmm))
+    result = notice(bt.tmp / "status", epoch(hhmm))
+    if expected is None:
+        assert result.returncode == 1
+        assert result.stdout == ""
+    else:
+        assert result.returncode == 0
+        assert result.stdout == expected
+
+
+def test_lock_notice_silent_on_stale_or_missing_status(bt: Bedtime) -> None:
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
+    assert notice(bt.tmp / "status", epoch("12:35")).returncode == 1  # 5 min old
+    assert notice(bt.tmp / "missing", epoch("12:30")).returncode == 1
+
+
+# }}} - Screen gate + lock notice --------------------------------------------
+
+
 # {{{ - bedtime-status -------------------------------------------------------
 STATUS_CMD = Path(__file__).resolve().parent.parent / "bin" / "bedtime-status"
 
@@ -576,7 +788,7 @@ def test_status_lists_all_zones(bt: Bedtime) -> None:
     result = run_status(bt, "-a")
     assert result.returncode == 0, result.stderr
     assert "Zones today:" in result.stdout
-    for zone in ("12:00-13:30  suspend", "19:00-07:00  nosudo [sudo]", "22:15-07:00  shutdown [night]"):
+    for zone in ("12:00-13:00  lockscreen", "19:00-07:00  nosudo [sudo]", "22:15-07:00  shutdown [night]"):
         assert zone in result.stdout
 
 
@@ -594,6 +806,14 @@ def test_status_shows_forced_break(bt: Bedtime) -> None:
     out = run_status(bt, "-a").stdout
     assert "session: forced break until 15:01" in out
     assert "14:31-15:01  suspend (break)" in out
+
+
+def test_status_warns_without_screen_gate(bt: Bedtime) -> None:
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("10:30"))
+    assert "screen gate not set up" in run_status(bt).stdout
+    (bt.tmp / "swaylock.pam").write_text(GATE_LINE)
+    bt.lib("_allowance_load; _zones_load; _write_status", epoch("10:30"))
+    assert "screen gate not set up" not in run_status(bt).stdout
 
 
 def test_status_rejects_old_format(bt: Bedtime) -> None:
@@ -659,7 +879,7 @@ def test_overlay_reads_status_file(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _write_status", epoch("11:55"))
     cd = OVERLAY.countdown(OVERLAY.read_status(bt.tmp / "status"), epoch("11:55"))
     assert cd is not None
-    assert OVERLAY.banner(cd, epoch("11:55")) == ("Suspend in 5:00", "zone 12:00-13:30", False)
+    assert OVERLAY.banner(cd, epoch("11:55")) == ("Lockscreen in 5:00", "zone 12:00-13:00", False)
 
 
 # }}} - bedtime-overlay ------------------------------------------------------

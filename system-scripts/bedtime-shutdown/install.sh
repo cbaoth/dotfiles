@@ -18,11 +18,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 declare -r SCRIPT_SRC="$SCRIPT_DIR/bedtime-shutdown.sh"
 declare -r LIB_SRC="$SCRIPT_DIR/bedtime-lib.sh"
 declare -r CONFIG_SRC="$SCRIPT_DIR/bedtime-shutdown.conf"
+declare -r GATE_SRC="$SCRIPT_DIR/bedtime-screen-gate"
 declare -r SERVICE_SRC="$SCRIPT_DIR/bedtime.service"
 declare -r TIMER_SRC="$SCRIPT_DIR/bedtime.timer"
 
 declare -r LIB_DST="${BSS_INSTALL_LIB_DST:-/opt/bin/bedtime-lib.sh}"
 declare -r SCRIPT_DST="${BSS_INSTALL_SCRIPT_DST:-/opt/bin/bedtime-shutdown.sh}"
+declare -r GATE_DST="${BSS_INSTALL_GATE_DST:-/opt/bin/bedtime-screen-gate}"
 declare -r CONFIG_DST="${BSS_INSTALL_CONFIG_DST:-/etc/bedtime-shutdown.conf}"
 declare -r SERVICE_DST="${BSS_INSTALL_SERVICE_DST:-/etc/systemd/system/bedtime.service}"
 declare -r TIMER_DST="${BSS_INSTALL_TIMER_DST:-/etc/systemd/system/bedtime.timer}"
@@ -84,7 +86,7 @@ source of truth: edit files here, then deploy. Real deploys need root (sudo).
 
 Targets:
   (none)   Safe default: update the script; install config/units only if missing.
-  script   Deploy the script  -> $SCRIPT_DST
+  script   Deploy the script  -> $SCRIPT_DST  (+ lib, screen gate)
   config   Deploy the config  -> $CONFIG_DST
   units    Deploy service+timer, daemon-reload, enable + restart the timer.
   rearm    Deploy the self-heal re-arm script + lock helpers + rearm units,
@@ -158,7 +160,15 @@ deploy_one() {
 # Shared lib, sourced by both the tick and the re-arm script. Deployed with
 # either (both need it); idempotent, so the duplicate call under 'all' is a no-op.
 deploy_lib()    { deploy_one "$LIB_SRC" "$LIB_DST" 644 "shared lib" true; }
-deploy_script() { deploy_lib; deploy_one "$SCRIPT_SRC" "$SCRIPT_DST" 700 "script" true; }
+# The screen gate reads the status file the script writes, so they ship together.
+deploy_script() {
+  deploy_lib
+  deploy_one "$SCRIPT_SRC" "$SCRIPT_DST" 700 "script" true
+  deploy_one "$GATE_SRC" "$GATE_DST" 755 "screen gate" true
+  if [[ "$(_screen_gate_state)" != on ]]; then
+    info "Screen gate not in ${BSS_SCREEN_GATE_PAM_DEFAULT} (optional, manual): see README, \"Screen gate\"."
+  fi
+}
 deploy_config() { deploy_one "$CONFIG_SRC" "$CONFIG_DST" 600 "config"; }
 
 deploy_units() {

@@ -145,9 +145,10 @@ _failsafe_release_pam() {
 # the strictest wins. The tick adds dynamic zones (usage limits) to the same
 # arrays, so PAM, root-shell kill, tamper protection and sleep/shutdown all
 # derive from one place.
-declare -ra BSS_LEVEL_NAMES=(none locked nosudo nologin suspend shutdown)
+declare -ra BSS_LEVEL_NAMES=(none locked nosudo nologin lockscreen suspend shutdown)
 # shellcheck disable=SC2034  # some are only used by the sourcing scripts
-declare -ri BSS_LVL_LOCKED=1 BSS_LVL_NOSUDO=2 BSS_LVL_NOLOGIN=3 BSS_LVL_SUSPEND=4 BSS_LVL_SHUTDOWN=5
+declare -ri BSS_LVL_LOCKED=1 BSS_LVL_NOSUDO=2 BSS_LVL_NOLOGIN=3 BSS_LVL_LOCKSCREEN=4 BSS_LVL_SUSPEND=5 \
+  BSS_LVL_SHUTDOWN=6
 
 # Parallel arrays, one entry per zone. Times are minutes since midnight; START
 # is the effective start (an extension may postpone it), BASE the configured one.
@@ -390,6 +391,50 @@ _sleep_state_update() {
 }
 # }}} = SLEEP STATE (re-sleep + wake limit) ==================================
 
+# {{{ = LOCKSCREEN STATE + SCREEN GATE =======================================
+# A zone at level lockscreen locks the session once per occurrence; after that
+# (or after a failed lock), every tick that finds it unlocked runs the fallback.
+# One-line state file "<window-id> requested|established", in /var/lib on
+# purpose: a reboot within the window must not grant a second first lock.
+declare BSS_LOCKSCREEN_STATE_DEFAULT="/var/lib/bedtime-shutdown/lockscreen.state"
+
+# Echo the recorded state for window ID (empty if none).
+_lockscreen_state_get() {
+  local -r file="${BSS_LOCKSCREEN_STATE_FILE:-$BSS_LOCKSCREEN_STATE_DEFAULT}"
+  local id="" state=""
+  [[ -r "$file" ]] && { read -r id state < "$file" || true; }
+  [[ "$id" == "$1" ]] && printf '%s' "$state"
+  return 0
+}
+
+# _lockscreen_state_set ID STATE (atomic; no-op in dry-run).
+_lockscreen_state_set() {
+  local -r file="${BSS_LOCKSCREEN_STATE_FILE:-$BSS_LOCKSCREEN_STATE_DEFAULT}"
+  if [[ "${DRY_RUN:-false}" == "true" ]]; then _log_debug "[DRY-RUN] would set lockscreen state: $1 $2"; return 0; fi
+  mkdir -p "$(dirname "$file")" 2>/dev/null || true
+  local tmp
+  if tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) && printf '%s %s\n' "$1" "$2" > "$tmp" && mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  [[ -n "${tmp:-}" ]] && rm -f "$tmp" 2>/dev/null
+  _log_warn "Could not write lockscreen state: $file"
+}
+
+# The optional PAM gate (bedtime-screen-gate) refuses the lock screen password
+# while NOW_LEVEL in the status is lockscreen or higher. Adding it to the lock
+# screen's PAM file is a manual step (README); this only reports whether it is
+# there: "on" or "off" (read-only check).
+declare BSS_SCREEN_GATE_PAM_DEFAULT="/etc/pam.d/swaylock"
+_screen_gate_state() {
+  local -r file="${BSS_SCREEN_GATE_PAM:-$BSS_SCREEN_GATE_PAM_DEFAULT}"
+  if grep -Eq '^[[:space:]]*auth[[:space:]].*pam_exec\.so.*bedtime-screen-gate' "$file" 2>/dev/null; then
+    printf 'on'
+  else
+    printf 'off'
+  fi
+}
+# }}} = LOCKSCREEN STATE + SCREEN GATE =======================================
+
 # {{{ = USAGE LIMITS (session break + daily cap) =============================
 # A usage counter driven by the 1-minute tick. The time between two ticks counts
 # as use unless the machine slept or rebooted in between (_marker_slept), or the screen was locked at both ticks: other idle time counts, and
@@ -404,24 +449,87 @@ declare USAGE_LOADED=false USAGE_DAY="" USAGE_MARKER="" USAGE_EVENT=""
 declare -i USAGE_DAY_USED=0 USAGE_SESSION_USED=0 USAGE_LAST=0
 declare -i USAGE_BREAK_START=0 USAGE_BREAK_UNTIL=0 USAGE_DAILY_HIT=0 USAGE_LOCK_SINCE=0
 # Resolved config (minutes, levels as numbers), set by _usage_cfg.
-declare -i USAGE_SESSION_MAX=0 USAGE_SESSION_BREAK=30 USAGE_SESSION_LVL=4
-declare -i USAGE_DAILY_MAX=0 USAGE_DAILY_LVL=4 USAGE_NOSUDO_BEFORE=0
+declare -i USAGE_SESSION_MAX=0 USAGE_SESSION_BREAK=30 USAGE_SESSION_LVL=$BSS_LVL_SUSPEND
+declare -i USAGE_DAILY_MAX=0 USAGE_DAILY_LVL=$BSS_LVL_SUSPEND USAGE_NOSUDO_BEFORE=0
 declare -a USAGE_WARN=() USAGE_PROBLEMS=()
 
-# True if the user's screen is locked right now: a process of BSS_USER_NAME runs
-# the BSS_LOCK_SCREEN_EXE binary (by /proc exe, so a renamed process does not
-# count). Empty setting = never (locked time counts as use).
-_screen_locked() {
-  if _bss_test_env BSS_TEST_LOCKED; then [[ "$BSS_TEST_LOCKED" == 1 ]]; return; fi
+# Echo one line "ID TYPE CLASS REMOTE" per logind session of BSS_USER_NAME.
+# Test stub: BSS_TEST_SESSIONS="ID:TYPE:CLASS:REMOTE ...".
+_user_sessions() {
+  local id type class remote s
+  if _bss_test_env BSS_TEST_SESSIONS; then
+    for s in $BSS_TEST_SESSIONS; do
+      IFS=: read -r id type class remote <<<"$s"
+      printf '%s %s %s %s\n' "$id" "$type" "$class" "$remote"
+    done
+    return 0
+  fi
+  [[ -n "${BSS_USER_NAME:-}" ]] || return 0
+  local key val name
+  while read -r id _; do
+    [[ -n "$id" ]] || continue
+    name="" type="" class="" remote=""
+    while IFS='=' read -r key val; do
+      case "$key" in
+        Name) name=$val ;; Type) type=$val ;; Class) class=$val ;; Remote) remote=$val ;;
+      esac
+    done < <(loginctl show-session "$id" -p Name -p Type -p Class -p Remote 2>/dev/null)
+    [[ "$name" == "$BSS_USER_NAME" ]] || continue
+    printf '%s %s %s %s\n' "$id" "${type:-?}" "${class:-?}" "${remote:-?}"
+  done < <(loginctl list-sessions --no-legend 2>/dev/null)
+}
+
+# Echo the id of seat0's active session (the one on screen), or fail.
+# Test stub: BSS_TEST_ACTIVE_SESSION (empty = none).
+_active_seat_session() {
+  local id=""
+  if [[ $EUID -ne 0 && -n "${BSS_TEST_ACTIVE_SESSION+x}" ]]; then
+    id=$BSS_TEST_ACTIVE_SESSION
+  else
+    id=$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null) || id=""
+  fi
+  [[ -n "$id" ]] || return 1
+  printf '%s' "$id"
+}
+
+# Echo the id of seat0's active session if it is a wayland session of
+# BSS_USER_NAME (the compositor, not a TTY login), or fail.
+_active_user_graphical_session() {
+  local active id type class remote
+  active=$(_active_seat_session) || return 1
+  while read -r id type class remote; do
+    if [[ "$id" == "$active" && "$type" == wayland ]]; then printf '%s' "$id"; return 0; fi
+  done < <(_user_sessions)
+  return 1
+}
+
+# Echo the id of the locked session, or fail. Locked means: seat0's active
+# session is a wayland session of BSS_USER_NAME, and a process of that user
+# runs the BSS_LOCK_SCREEN_EXE binary inside that session (by /proc exe, so a
+# renamed process does not count; by cgroup, so a lock screen elsewhere does
+# not count). Empty setting = never (locked time counts as use).
+_locked_session() {
   local -r want="${BSS_LOCK_SCREEN_EXE-/usr/bin/swaylock}"
   [[ -n "$want" && -n "${BSS_USER_NAME:-}" ]] || return 1
+  local session
+  session=$(_active_user_graphical_session) || return 1
+  if _bss_test_env BSS_TEST_LOCKED; then
+    [[ "$BSS_TEST_LOCKED" == 1 ]] || return 1
+    printf '%s' "$session"; return 0
+  fi
   local pid exe
   for pid in $(pgrep -x -u "$BSS_USER_NAME" "${want##*/}" 2>/dev/null); do
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
-    [[ "${exe% (deleted)}" == "$want" ]] && return 0  # " (deleted)": binary upgraded
+    [[ "${exe% (deleted)}" == "$want" ]] || continue  # " (deleted)": binary upgraded
+    if grep -q -- "/session-${session}\.scope\$" "/proc/$pid/cgroup" 2>/dev/null; then
+      printf '%s' "$session"; return 0
+    fi
   done
   return 1
 }
+
+# True if the user's screen is locked right now (see _locked_session).
+_screen_locked() { _locked_session >/dev/null; }
 
 # Minute of the day (local time) of an epoch.
 _epoch_min() { local hm; printf -v hm '%(%H%M)T' "$1"; _hhmm_to_min "$hm"; }
@@ -618,7 +726,7 @@ _usage_zones() {
   return 0
 }
 
-# Echo "EPOCH MINUTES LEVEL REASON..." for the soonest rise to suspend or higher
+# Echo "EPOCH MINUTES LEVEL REASON..." for the soonest rise to lockscreen or higher
 # (configured zones, session end, daily cap) within HORIZON minutes (default:
 # the largest BSS_WARN_BEFORE value), or nothing. MINUTES is rounded up.
 # Minutes inside the failsafe window are skipped (not enforced).
@@ -636,21 +744,21 @@ _usage_next_rise() {
     m=$(( ( now_m + k ) % 1440 ))
     _in_window "$(_min_to_hhmm "$m")" "$BSS_FAILSAFE_START" "$BSS_FAILSAFE_END" && continue
     _zone_level_at "$m"
-    if (( ZONE_LVL >= BSS_LVL_SUSPEND )); then
+    if (( ZONE_LVL >= BSS_LVL_LOCKSCREEN )); then
       best=$k lvl=$ZONE_LVL at=$(( now - now % 60 + k * 60 ))
       reason="zone $(_format_time "$(_min_to_hhmm "${ZONE_START[ZONE_IDX]}")")-$(_format_time "$(_min_to_hhmm "${ZONE_END[ZONE_IDX]}")")"
       [[ "${ZONE_SRC[ZONE_IDX]}" != static ]] && reason="${ZONE_SRC[ZONE_IDX]} limit"
       break
     fi
   done
-  if (( USAGE_SESSION_MAX > 0 && USAGE_BREAK_UNTIL <= now && USAGE_SESSION_LVL >= BSS_LVL_SUSPEND )); then
+  if (( USAGE_SESSION_MAX > 0 && USAGE_BREAK_UNTIL <= now && USAGE_SESSION_LVL >= BSS_LVL_LOCKSCREEN )); then
     left=$(( ( USAGE_SESSION_MAX * 60 - USAGE_SESSION_USED + 59 ) / 60 ))
     if (( left > 0 && left <= horizon && ( best == 0 || left < best ) )); then
       best=$left lvl=$USAGE_SESSION_LVL reason="session limit, then a ${USAGE_SESSION_BREAK} min break"
       at=$(( now + USAGE_SESSION_MAX * 60 - USAGE_SESSION_USED ))
     fi
   fi
-  if (( USAGE_DAILY_MAX > 0 && USAGE_DAILY_LVL >= BSS_LVL_SUSPEND )) && [[ "$USAGE_DAY" == "$(_allowance_today)" ]]; then
+  if (( USAGE_DAILY_MAX > 0 && USAGE_DAILY_LVL >= BSS_LVL_LOCKSCREEN )) && [[ "$USAGE_DAY" == "$(_allowance_today)" ]]; then
     left=$(( ( USAGE_DAILY_MAX * 60 - USAGE_DAY_USED + 59 ) / 60 ))
     if (( left > 0 && left <= horizon && ( best == 0 || left < best ) )); then
       best=$left lvl=$USAGE_DAILY_LVL reason="daily limit, until $(_format_time "${BSS_DAY_RESET:-05:00}")"
@@ -667,12 +775,12 @@ declare STATUS_ACTION="" STATUS_ACTION_REASON=""
 declare -i STATUS_ACTION_AT=0
 
 # Status keys for bedtime-overlay and bedtime-status: NEXT_* = the next rise to
-# suspend or higher within the hour (none while already there), ACTION_* = a
+# lockscreen or higher within the hour (none while already there), ACTION_* = a
 # running grace period.
 _status_next_lines() {
   local next="" at what reason
   _zone_level_now
-  if (( ZONE_LVL < BSS_LVL_SUSPEND )); then next=$(_usage_next_rise 60); fi
+  if (( ZONE_LVL < BSS_LVL_LOCKSCREEN )); then next=$(_usage_next_rise 60); fi
   if [[ -n "$next" ]]; then
     read -r at _ what reason <<<"$next"
     printf 'NEXT_AT=%s\nNEXT_LEVEL=%s\nNEXT_REASON=%s\n' "$at" "$what" "$reason"
@@ -836,6 +944,17 @@ _write_status() {
     echo "DAY=${ALLOWANCE_TODAY:-}"
     echo "DAY_RESET=$(_format_time "${BSS_DAY_RESET:-05:00}")"
     echo "FAILSAFE=$(_format_time "$BSS_FAILSAFE_START") $(_format_time "$BSS_FAILSAFE_END")"
+    # NOW_LEVEL is read by the PAM gate (bedtime-screen-gate); keep the name.
+    _zone_level_now
+    echo "NOW_LEVEL=$(_level_name "$ZONE_LVL")"
+    # NOW_UNTIL: when the screen may be unlocked again (level below lockscreen).
+    if (( ZONE_LVL >= BSS_LVL_LOCKSCREEN )); then
+      echo "NOW_UNTIL=$(_format_time "$(_zone_level_until "$BSS_LVL_LOCKSCREEN")")"
+    else
+      echo "NOW_UNTIL="
+    fi
+    echo "SCREEN_GATE=$(_screen_gate_state)"
+    echo "LOCKSCREEN_FALLBACK=${BSS_LOCKSCREEN_FALLBACK:-suspend}"
     for i in "${!ZONE_LEVEL[@]}"; do
       n+=1
       echo "ZONE_${n}=$(_format_time "$(_min_to_hhmm "${ZONE_BASE[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_START[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_END[i]}")") $(_level_name "${ZONE_LEVEL[i]}") ${ZONE_TAG[i]:--} ${ZONE_SRC[i]}"

@@ -11,7 +11,8 @@ set -euo pipefail
 
 declare -r STATUS_FILE="${BSS_STATUS_FILE:-/run/bedtime-shutdown/status}"
 declare SHOW_ALL=false
-declare -ra LEVELS=(none locked nosudo nologin suspend shutdown)
+# Keep in sync with BSS_LEVEL_NAMES in bedtime-lib.sh.
+declare -ra LEVELS=(none locked nosudo nologin lockscreen suspend shutdown)
 
 usage() {
   cat <<EOF
@@ -55,6 +56,10 @@ fmt() { printf '%02d:%02d' $(( ($1 % 1440) / 60 )) $(( $1 % 60 )); }
 # minutes -> "1h05" / "25m"
 dur() { if (( $1 >= 60 )); then printf '%dh%02d' $(( $1 / 60 )) $(( $1 % 60 )); else printf '%dm' "$1"; fi; }
 level_num() { local i; for i in "${!LEVELS[@]}"; do [[ "${LEVELS[i]}" == "$1" ]] && { echo "$i"; return; }; done; echo 0; }
+# "next" lists the next rise to this level or higher (the machine locks or stops).
+declare -i NEXT_MIN_LEVEL
+NEXT_MIN_LEVEL=$(level_num lockscreen)
+declare -r NEXT_MIN_LEVEL
 
 declare -i now reset now_off age
 now=$(to_min "$(date +%H:%M)")
@@ -67,6 +72,7 @@ fs_start=$(to_min "$fs_a"); fs_end=$(to_min "$fs_b")
 
 # One row per zone: "offset|state|text", offset = start minutes after the reset.
 declare -a rows=()
+declare has_lockscreen=false
 declare -i n s e len off now_level=0 next_off=-1
 declare next_text=""
 for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
@@ -76,6 +82,7 @@ for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
   len=$(( ( e - s + 1440 ) % 1440 ))
   off=$(( ( s - reset + 1440 ) % 1440 ))
   label="$level"
+  [[ "$level" == lockscreen ]] && has_lockscreen=true
   [[ "$tag" != "-" ]] && label+=" [$tag]"
   [[ "$src" != static ]] && label+=" ($src)"
   # active: covers now (the occurrence may have started before the reset)
@@ -84,7 +91,7 @@ for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
     (( $(level_num "$level") > now_level )) && now_level=$(level_num "$level")
   elif (( off > now_off )); then
     state=upcoming
-    if (( $(level_num "$level") >= 4 )) && (( next_off < 0 || off < next_off )); then
+    if (( $(level_num "$level") >= NEXT_MIN_LEVEL )) && (( next_off < 0 || off < next_off )); then
       next_off=$off next_text="$level at $start (in $(dur $(( off - now_off ))))"
     fi
   else
@@ -108,7 +115,7 @@ if (( s_max > 0 )); then
   else
     left=$(( s_max > s_used ? s_max - s_used : 0 ))
     usage_lines+=("session: $(dur "$s_used") used, $(dur "$left") left (limit $(dur "$s_max"), then a ${S[SESSION_BREAK]:-30}m break)")
-    if (( $(level_num "${S[SESSION_LEVEL]:-suspend}") >= 4 && left > 0 )) && (( next_off < 0 || now_off + left < next_off )); then
+    if (( $(level_num "${S[SESSION_LEVEL]:-suspend}") >= NEXT_MIN_LEVEL && left > 0 )) && (( next_off < 0 || now_off + left < next_off )); then
       next_off=$(( now_off + left ))
       next_text="${S[SESSION_LEVEL]:-suspend} at $(fmt $(( now + left ))) (session limit, in $(dur "$left"))"
     fi
@@ -117,7 +124,7 @@ fi
 if (( d_max > 0 )); then
   left=$(( d_max > d_used ? d_max - d_used : 0 ))
   usage_lines+=("day:     $(dur "$d_used") used, $(dur "$left") left (limit $(dur "$d_max"))")
-  if (( $(level_num "${S[DAILY_LEVEL]:-suspend}") >= 4 && left > 0 )) && (( next_off < 0 || now_off + left < next_off )); then
+  if (( $(level_num "${S[DAILY_LEVEL]:-suspend}") >= NEXT_MIN_LEVEL && left > 0 )) && (( next_off < 0 || now_off + left < next_off )); then
     next_off=$(( now_off + left ))
     next_text="${S[DAILY_LEVEL]:-suspend} at $(fmt $(( now + left ))) (daily limit, in $(dur "$left"))"
   fi
@@ -131,6 +138,10 @@ else
 fi
 [[ -n "$next_text" ]] && echo "  next:  $next_text"
 (( age > 5 )) && echo "  WARNING: snapshot is ${age} min old - is bedtime.timer running?"
+# Without the PAM gate, unlocking in a lockscreen zone works - and suspends.
+if [[ "$has_lockscreen" == true && "${S[SCREEN_GATE]:-}" == off ]]; then
+  echo "  WARNING: screen gate not set up: unlocking in a lockscreen zone means suspend (README: Screen gate)."
+fi
 for line in "${usage_lines[@]}"; do echo "  ${line}"; done
 echo
 echo "Zones today:"

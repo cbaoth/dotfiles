@@ -37,6 +37,11 @@ declare -ra FILES=(
   /run/bedtime-shutdown      # allowance status snapshot (tmpfs; skipped if absent)
   /var/lib/bedtime-shutdown
 )
+# The screen gate stays while the lock screen's PAM file still calls it: a
+# missing gate binary makes that auth stack fail, i.e. the screen could never be
+# unlocked again. Without a status file the gate allows every unlock.
+declare -r GATE_FILE="/opt/bin/bedtime-screen-gate"
+declare -r GATE_PAM="/etc/pam.d/swaylock"
 declare -r TIME_CONF="/etc/security/time.conf"
 declare -r PAM_BEGIN="# >>> bedtime-rearm managed >>>"
 declare -r CRON_PATTERN="bedtime-shutdown.sh"
@@ -123,6 +128,16 @@ stop_units() {
   ok "units stopped + disabled"
 }
 
+remove_gate() {
+  [[ -e "${GATE_FILE}" ]] || return 0
+  if grep -q 'bedtime-screen-gate' "${GATE_PAM}" 2>/dev/null; then
+    warn "kept ${GATE_FILE}: ${GATE_PAM} still calls it. Remove that line first, then re-run (or delete the file by hand)."
+    return 0
+  fi
+  if is_immutable "${GATE_FILE}"; then run chattr -i "${GATE_FILE}"; fi
+  run rm -f -- "${GATE_FILE}"
+}
+
 remove_files() {
   local f
   for f in "${FILES[@]}" "${FILES[@]/%/.bak}" /etc/systemd/system/bedtime{,-rearm}.{service,timer}.d; do
@@ -130,6 +145,7 @@ remove_files() {
     if is_immutable "${f}"; then run chattr -i "${f}"; fi
     run rm -rf -- "${f}"
   done
+  remove_gate
   if [[ "${KEEP_LOG}" == false && -e "${BSS_LOG_PATH}" ]]; then run rm -f -- "${BSS_LOG_PATH}"; fi
   run systemctl daemon-reload
   # Errors here only mean "nothing to reset" for already-unloaded units.

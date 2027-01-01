@@ -156,11 +156,30 @@ sourced libs need explicit handling. `lib/functions.sh` already fixed
   block, so it cannot extend a long stretch.
 - [x] [S] bedtime-shutdown: a locked screen counts as a break for the usage
   limits (`BSS_LOCK_SCREEN_EXE`, done 2026-12-15).
-  - [ ] [S] Known gap: detection only checks that the real swaylock binary
-    runs as the user, not that it locks *the* visible session. Harden if it
-    ever matters: tie the process to the active sway session (its
-    `WAYLAND_DISPLAY` / socket, or the compositor's lock state if sway ever
-    exposes it via IPC). Same rule as the recovery-path item: no recipe here.
+  - [x] [S] Tie the detection to the visible session (done 2026-12-28 with
+    the lockscreen level): the lock binary must run in seat0's active wayland
+    session of the user.
+  - [ ] [S] Remaining gap: within that session it does not yet prove which
+    compositor the lock screen belongs to. Harden if it ever matters (the
+    compositor's lock state, if sway ever exposes it via IPC). Same rule as
+    the recovery-path item: no recipe here.
+- [x] [M] bedtime-shutdown: zone level `lockscreen` (done 2026-12-28, not yet
+  deployed): the machine stays on for services (ollama, TTS) while the session
+  is locked once and kept locked; other sessions ended; unlocked or not
+  lockable -> `BSS_LOCKSCREEN_FALLBACK`. Optional PAM screen gate (manual
+  pam.d line) and a block notice on the lock screen. 12-13 and 17-18 use it.
+- [ ] [M] bedtime-shutdown: game streaming (Sunshine to the Xbox/TV) during
+  lockscreen zones. Sunshine captures the sway output, i.e. the lock screen.
+  Idea: a separate headless, game-only session (gamescope headless + Steam Big
+  Picture?) that Sunshine captures while the physical session stays locked.
+  Feasibility unverified (Nvidia, headless gamescope, Sunshine capture). Hard
+  requirement: it must not offer a desktop, terminal or browser, or it is just
+  a second unlocked session.
+- [ ] [S] Monitor power behind the lock in lockscreen zones: the ultrawide
+  keeps showing the black lock surface (DPMS is disabled on purpose, see the
+  swayidle comment in `home/.config/sway/config.d/90-launch-apps.conf`).
+  Options: monitor standby via DDC/CI (`ddcutil`), or a DPMS approach that
+  does not destroy the output.
 - [ ] [S] bedtime-shutdown: a break end that runs straight into a zone should
   say so ("break until 16:17" when the 16:30-18:30 block follows reads like
   free time in between; show the zone's end, or "then the 16:30 block").

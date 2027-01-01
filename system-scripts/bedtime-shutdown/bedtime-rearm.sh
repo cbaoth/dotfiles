@@ -125,6 +125,7 @@ _protected_files() {
   printf '%s\n' \
     "/opt/bin/bedtime-shutdown.sh|700" \
     "/opt/bin/bedtime-lib.sh|644" \
+    "/opt/bin/bedtime-screen-gate|755" \
     "/opt/bin/bedtime-rearm.sh|700" \
     "/opt/bin/bedtime-lock|700" \
     "/opt/bin/bedtime-unlock|700" \
