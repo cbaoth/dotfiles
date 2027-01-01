@@ -1167,10 +1167,11 @@ See `docs/setup/ssh-hardening.md`; host-specific addresses in
       `01-local.conf`, keep only the host-specific lines, and update
       `bootstrap-new-server.sh` in the notes repo so a rebuild does not
       reintroduce the old file (done 2026-10-17, see ssh-hardening.md)
-- [ ] [S] motoko: review ufw rules `[9]`/`[10]` — KDE Connect `1714:1764` is
-      open from Anywhere, on every interface including `tailscale0`
-- [ ] [M] motoko: narrow ufw rule `[11]` (`ALLOW IN 10.0.24.0/24`, the direct
-      link to saito) to the services that link actually carries
+- [x] [S] motoko: review ufw rules for KDE Connect `1714:1764`, open from
+      Anywhere on every interface (done 2027-01-01: LAN only, on `wlp14s0`)
+- [ ] [M] motoko: narrow the ufw rule `ALLOW IN 10.0.24.0/24` (the direct link
+      to saito) to the services that link actually carries; SSH from saito must
+      stay allowed
 
 # 10. Prompt, Terminal Theme & Shell Startup (added 2026-09-25)
 
