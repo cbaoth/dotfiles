@@ -694,6 +694,14 @@ def test_lockscreen_zone_fallback_in_status(bt: Bedtime) -> None:
     assert "LOCKSCREEN_FALLBACK=shutdown\n" in (bt.tmp / "status").read_text()
     bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
     assert "LOCKSCREEN_FALLBACK=suspend\n" in (bt.tmp / "status").read_text()
+    # Per zone, as its own key (ZONE_<n> itself is read positionally).
+    text = (bt.tmp / "status").read_text()
+    assert "_FALLBACK=shutdown\n" in text
+    assert "_FALLBACK=suspend\n" in text
+    result = run_status(bt)
+    assert result.returncode == 0, result.stderr
+    assert "22:00-07:00  lockscreen [night] (fallback: shutdown)" in result.stdout
+    assert "12:00-13:00  lockscreen (fallback: suspend)" in result.stdout
 
 
 def test_lockscreen_zone_fallback_bad_options(bt: Bedtime) -> None:
@@ -849,6 +857,33 @@ def test_lock_notice_silent_on_stale_or_missing_status(bt: Bedtime) -> None:
     bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
     assert notice(bt.tmp / "status", epoch("12:35")).returncode == 1  # 5 min old
     assert notice(bt.tmp / "missing", epoch("12:30")).returncode == 1
+
+
+@pytest.mark.skipif(shutil.which("magick") is None, reason="ImageMagick 7 (magick) not installed")
+@pytest.mark.parametrize("size", ["1920x1080", "3840x1600", "3840x2160"])
+@pytest.mark.parametrize("with_status", [True, False])
+def test_lock_notice_renders_any_size(bt: Bedtime, size: str, with_status: bool) -> None:
+    """An image is made with and without a status (block notice, status, hotkeys)."""
+    if with_status:
+        bt.lib("_allowance_load; _zones_load; _write_status", epoch("12:30"))
+    status = bt.tmp / ("status" if with_status else "missing")
+    runtime = bt.tmp / "runtime"
+    runtime.mkdir(exist_ok=True)
+    env = {"PATH": f"{NOTICE.parent}:/usr/bin:/bin", "XDG_RUNTIME_DIR": str(runtime)}
+    result = subprocess.run(
+        ["bash", str(NOTICE), "--status", str(status), "--now", str(epoch("12:30")), "--size", size],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    image = Path(result.stdout.strip())
+    assert image == runtime / "bedtime" / "lock-screen.png"
+    dims = subprocess.run(
+        ["magick", "identify", "-format", "%wx%h", str(image)], capture_output=True, text=True, check=True
+    ).stdout
+    assert dims == size
 
 
 # }}} - Screen gate + lock notice --------------------------------------------

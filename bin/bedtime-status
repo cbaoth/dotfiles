@@ -81,10 +81,14 @@ for (( n = 1; n <= ${S[ZONE_COUNT]:-0}; n++ )); do
   s=$(to_min "$start"); e=$(to_min "$end")
   len=$(( ( e - s + 1440 ) % 1440 ))
   off=$(( ( s - reset + 1440 ) % 1440 ))
-  label="$level"
-  [[ "$level" == lockscreen ]] && has_lockscreen=true
+  label="$level" fb=""
+  if [[ "$level" == lockscreen ]]; then
+    has_lockscreen=true
+    fb="${S[ZONE_${n}_FALLBACK]:-}"
+  fi
   [[ "$tag" != "-" ]] && label+=" [$tag]"
   [[ "$src" != static ]] && label+=" ($src)"
+  [[ "$level" == lockscreen && -n "$fb" ]] && label+=" (fallback: $fb)"
   # active: covers now (the occurrence may have started before the reset)
   if (( ( now - s + 1440 ) % 1440 < len )); then
     state=active

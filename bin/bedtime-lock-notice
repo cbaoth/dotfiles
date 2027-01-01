@@ -4,21 +4,31 @@
 # code: language=bash insertSpaces=true tabSize=2
 # shellcheck shell=bash
 #
-# bedtime-lock-notice: render the lock screen background that says a bedtime block is active or coming up.
+# bedtime-lock-notice: render the lock screen background: bedtime block notice, status and hotkeys.
 #
 # swaylock shows no custom text and layer-shell surfaces (bedtime-overlay) stay
-# hidden behind the session lock, so the notice is an image: bin/sway-lock
-# passes the printed path to `swaylock -i`. The image is fixed at lock time, so
-# a block starting within NOTICE_AHEAD_S is announced as well (an idle lock
-# shortly before the block).
+# hidden behind the session lock, so everything is drawn into the background
+# image: bin/sway-lock passes the printed path to `swaylock -i`. The image is
+# fixed at lock time (the status block says when: "Bedtime status HH:MM").
+#
+#   centre        left free: swaylock's ring and keyboard layout
+#   above centre  block notice, while a block is active or starts within
+#                 NOTICE_AHEAD_S ("Blocked until 13:00" + what unlocking does)
+#   bottom left   `bedtime-status` output (hosts with a bedtime status only)
+#   bottom right  the hotkeys that work on the lock screen
+#
+# Layout: everything is placed on a 1920x1080 reference panel, scaled to fit
+# the output and centred (an ultrawide gets black side bars, a 4K screen the
+# panel at twice the size). Text blocks are cut to a fixed width, so nothing
+# reaches into the centre.
 #
 # Reads the status the root bedtime tick publishes every minute. Prints the PNG
-# path and exits 0 when there is something to say; prints nothing and exits 1
-# otherwise (no status, stale status, no block soon, rendering failed). Callers
-# must treat 1 as "lock as usual".
+# path and exits 0; exits 1 (prints nothing) when no image could be made.
+# Callers must treat 1 as "lock as usual".
 #
 # Usage: bedtime-lock-notice [--text] [--status FILE] [--now EPOCH] [--size WxH]
-#   --text         print the two notice lines instead of rendering (tests)
+#   --text         print the two block notice lines instead of rendering (tests);
+#                  exits 1 when there is no block to announce
 #   --status FILE  status file (default: $BSS_STATUS_FILE or /run/bedtime-shutdown/status)
 #   --now EPOCH    current time (tests)
 #   --size WxH     image size (default: the first active sway output)
@@ -33,8 +43,11 @@ set -o pipefail
 declare -ri NOTICE_AHEAD_S=3600   # announce a block this long before it starts
 declare -ri MAX_AGE_S=180         # older status: say nothing rather than guess
 declare -ra BLOCK_LEVELS=(lockscreen suspend shutdown)
-declare -r FONT="DejaVu-Sans"
-declare -r FG="#ffb000" FG_SUB="#c8c8c8" BG="#000000"
+declare -r FONT="DejaVu-Sans" FONT_MONO="DejaVu-Sans-Mono"
+declare -r FG="#ffb000" FG_SUB="#c8c8c8" FG_INFO="#9a9a9a" FG_KEY="#c8c8c8" BG="#000000"
+declare -ri REF_W=1920 REF_H=1080  # reference panel, scaled to the output
+declare -ri MARGIN=48 INFO_PT=17   # reference px / pt
+declare -ri STATUS_COLS=72         # status lines are cut to this width
 # }}} = CONSTANTS ============================================================
 
 usage() {
@@ -86,22 +99,107 @@ notice_text() {
   return 1
 }
 
+# Escape TEXT for `magick -annotate` (% starts an escape, \\ an escape char).
+im_text() {
+  local t=${1//\\/\\\\}
+  printf '%s' "${t//%/%%}"
+}
+
+# bedtime-status lines (cut to STATUS_COLS), or nothing on a host without a
+# bedtime status.
+status_lines() {
+  local -r file=$1
+  [[ -r "$file" ]] && command -v bedtime-status > /dev/null 2>&1 || return 0
+  local line out
+  out=$(BSS_STATUS_FILE="$file" timeout 2 bedtime-status 2>&1) \
+    || out="Bedtime status unavailable${out:+: ${out}}"
+  while IFS= read -r line; do
+    (( ${#line} > STATUS_COLS )) && line="${line:0:STATUS_COLS-1}~"
+    printf '%s\n' "$line"
+  done <<<"$out"
+}
+
+# logind power key action NAME (HandlePowerKey...) as a legend label, or fail.
+power_key_label() {
+  local v
+  v=$(timeout 1 busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager "$1" 2>/dev/null) || return 1
+  v=${v#s \"} v=${v%\"}
+  case "$v" in
+    suspend) printf 'Suspend' ;;
+    hibernate) printf 'Hibernate' ;;
+    poweroff) printf 'Power off' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Fill the arrays KEYS/ACTIONS with the hotkeys that work on the lock screen.
+# Keep in sync with home/.config/sway/config.d/40-keybindings.conf (--locked).
+legend() {
+  KEYS=() ACTIONS=()
+  KEYS+=("Super+Esc, Shift+S") ACTIONS+=("Suspend")
+  local can
+  can=$(timeout 1 busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager CanHibernate 2>/dev/null) || can=""
+  [[ "$can" == 's "yes"' ]] && { KEYS+=("Super+Esc, Shift+H") ACTIONS+=("Hibernate"); }
+  KEYS+=("Super+Esc, Shift+D, D") ACTIONS+=("Shut down")
+  local label
+  label=$(power_key_label HandlePowerKey) && { KEYS+=("Power button") ACTIONS+=("$label"); }
+  label=$(power_key_label HandlePowerKeyLongPress) && { KEYS+=("Power button (hold)") ACTIONS+=("$label"); }
+  KEYS+=("Super+Insert, ScrLk") ACTIONS+=("Keyboard layout")
+}
+
 # WxH of the first active sway output, or fail.
 output_size() {
   swaymsg -t get_outputs -r 2>/dev/null \
     | jq -er 'first(.[] | select(.active) | "\(.current_mode.width)x\(.current_mode.height)")' 2>/dev/null
 }
 
-# render SIZE OUT: write the notice image.
+# render SIZE OUT: write the lock screen image (TITLE/SUB may be empty).
 render() {
   local -r size=$1 out=$2
-  local -i h=${size#*x}
-  local -ri title_pt=$(( h / 16 )) sub_pt=$(( h / 40 ))
-  local -ri title_y=$(( -h * 30 / 100 )) sub_y=$(( -h * 20 / 100 ))
-  magick -size "$size" "xc:${BG}" -gravity center -font "$FONT" \
-    -fill "$FG" -pointsize "$title_pt" -annotate "+0${title_y}" "$TITLE" \
-    -fill "$FG_SUB" -pointsize "$sub_pt" -annotate "+0${sub_y}" "$SUB" \
-    "$out" 2>/dev/null
+  local -ri w=${size%x*} h=${size#*x}
+  # Scale (per mille) of the reference panel that fits the output, and its
+  # top-left corner. px N: reference px -> output px.
+  local -i k=$(( w * 1000 / REF_W ))
+  (( h * 1000 / REF_H < k )) && k=$(( h * 1000 / REF_H ))
+  (( k > 0 )) || return 1
+  local -ri ox=$(( ( w - REF_W * k / 1000 ) / 2 )) oy=$(( ( h - REF_H * k / 1000 ) / 2 ))
+  px() { printf '%d' $(( $1 * k / 1000 )); }
+
+  local -a cmd=(magick -size "$size" "xc:${BG}")
+  if [[ -n "$TITLE" ]]; then
+    cmd+=(-gravity north -font "$FONT"
+      -fill "$FG" -pointsize "$(px 60)" -annotate "+0+$(( oy + $(px 170) ))" "$(im_text "$TITLE")"
+      -fill "$FG_SUB" -pointsize "$(px 26)" -annotate "+0+$(( oy + $(px 265) ))" "$(im_text "$SUB")")
+  fi
+
+  # Bottom-aligned blocks: south-west gravity, y = distance from the bottom.
+  local -r y="+$(( oy + $(px MARGIN) ))"
+  cmd+=(-gravity southwest -font "$FONT_MONO" -pointsize "$(px INFO_PT)")
+  if [[ -n "$STATUS" ]]; then
+    cmd+=(-fill "$FG_INFO" -annotate "+$(( ox + $(px MARGIN) ))${y}" "$(im_text "$STATUS")")
+  fi
+
+  # Two left-aligned columns, right-aligned as a block. A monospace glyph is
+  # 0.6 em wide.
+  local -i i kw=0 aw=0
+  for i in "${!KEYS[@]}"; do
+    (( ${#KEYS[i]} > kw )) && kw=${#KEYS[i]}
+    (( ${#ACTIONS[i]} > aw )) && aw=${#ACTIONS[i]}
+  done
+  if (( ${#KEYS[@]} > 0 )); then
+    local -ri cw=$(( INFO_PT * 6 / 10 ))
+    local -ri kx=$(( ox + $(px $(( REF_W - MARGIN - ( kw + 3 + aw ) * cw ))) ))
+    local -ri ax=$(( kx + $(px $(( ( kw + 3 ) * cw ))) ))
+    local keys actions
+    keys=$(printf '%s
+' "${KEYS[@]}") actions=$(printf '%s
+' "${ACTIONS[@]}")
+    cmd+=(-fill "$FG_KEY" -annotate "+${kx}${y}" "$(im_text "$keys")"
+      -fill "$FG_INFO" -annotate "+${ax}${y}" "$(im_text "$actions")")
+  fi
+  "${cmd[@]}" "$out" 2>/dev/null
 }
 
 main() {
@@ -119,36 +217,39 @@ main() {
   done
   [[ "$now" =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
 
-  [[ -r "$status" ]] || return 1
+  # The block notice needs a fresh status; the rest of the image does not.
   declare -gA S=()
-  local k v
-  while IFS='=' read -r k v; do
-    [[ -z "$k" || "$k" == \#* ]] && continue
-    S["$k"]="$v"
-  done < "$status"
-  [[ "${S[UPDATED]:-}" =~ ^[0-9]+$ ]] || return 1
-  (( now - S[UPDATED] <= MAX_AGE_S )) || return 1
-
   declare -g TITLE="" SUB=""
-  notice_text "$now" || return 1
+  local k v fresh=false
+  if [[ -r "$status" ]]; then
+    while IFS='=' read -r k v; do
+      [[ -z "$k" || "$k" == \#* ]] && continue
+      S["$k"]="$v"
+    done < "$status"
+    [[ "${S[UPDATED]:-}" =~ ^[0-9]+$ ]] && (( now - S[UPDATED] <= MAX_AGE_S )) && fresh=true
+  fi
+  [[ "$fresh" == true ]] && notice_text "$now"
   if [[ "$text_only" == true ]]; then
+    [[ -n "$TITLE" ]] || return 1
     printf '%s\n%s\n' "$TITLE" "$SUB"
     return 0
   fi
+  declare -g STATUS
+  STATUS=$(status_lines "$status")
+  declare -ga KEYS ACTIONS
+  legend
 
   [[ -n "$size" ]] || size=$(output_size) || return 1
   [[ "$size" =~ ^[0-9]+x[0-9]+$ ]] || return 1
   local -r dir="${XDG_RUNTIME_DIR:-/tmp}/bedtime"
   [[ -d "$dir" ]] || mkdir -m 0700 "$dir" || return 1
-  # Cached by content: the same notice is rendered once.
-  local key
-  key=$(printf '%s\n%s\n%s\n' "$size" "$TITLE" "$SUB" | md5sum) || return 1
-  local -r out="${dir}/lock-notice-${key%% *}.png"
-  if [[ ! -s "$out" ]]; then
-    if ! { render "$size" "${out}.tmp.png" && mv -f "${out}.tmp.png" "$out"; }; then
-      rm -f "${out}.tmp.png"
-      return 1
-    fi
+  # One file, replaced atomically: swaylock reads it once, at lock time. Drop
+  # the per-notice cache files of earlier versions.
+  rm -f "${dir}"/lock-notice-*.png
+  local -r out="${dir}/lock-screen.png"
+  if ! { render "$size" "${out}.tmp.png" && mv -f "${out}.tmp.png" "$out"; }; then
+    rm -f "${out}.tmp.png"
+    return 1
   fi
   printf '%s\n' "$out"
 }

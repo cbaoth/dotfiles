@@ -27,11 +27,12 @@
 # It also stops a running voice-note recording first, so every lock path (and
 # suspend, via before-sleep) ends one.
 #
-# While a bedtime block is active or starts within the hour, the background is
-# a notice image from bedtime-lock-notice ("Blocked until 13:00", and whether
-# unlocking is disabled or ends in suspend), so an unlock attempt in the block
-# is never a surprise. Bounded and optional: no notice, or any failure, locks
-# exactly as before.
+# The background is an image from bedtime-lock-notice: the bedtime status and
+# zones as of the lock (bottom left), the hotkeys that work on the lock screen
+# (bottom right) and, while a bedtime block is active or starts within the
+# hour, a notice ("Blocked until 13:00", and whether unlocking is disabled or
+# ends in suspend), so an unlock attempt in a block is never a surprise.
+# Bounded and optional: any failure locks exactly as before (plain black).
 #
 # Usage: sway-lock [SWAYLOCK_ARGS...]   (default: -c 000000; -f and the layout
 #        indicator options are always set)
@@ -74,8 +75,8 @@ main() {
   # Bounded: a hanging swaymsg must never keep the screen from locking.
   timeout 2 "${SCRIPT_DIR}/kbd-layout-toggle" reset
 
-  # Bedtime block notice as the background (bounded: never delays the lock by
-  # more than a moment; rendered images are cached).
+  # Status/hotkey background (bounded: rendering takes ~0.3 s at 4K and must
+  # never delay the lock by more than a moment).
   local notice=""
   if notice=$(timeout 3 "${SCRIPT_DIR}/bedtime-lock-notice" 2>/dev/null) && [[ -s "${notice}" ]]; then
     args+=(-i "${notice}" -s fill)

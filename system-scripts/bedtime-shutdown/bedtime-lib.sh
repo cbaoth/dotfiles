@@ -980,6 +980,10 @@ _write_status() {
     for i in "${!ZONE_LEVEL[@]}"; do
       n+=1
       echo "ZONE_${n}=$(_format_time "$(_min_to_hhmm "${ZONE_BASE[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_START[i]}")") $(_format_time "$(_min_to_hhmm "${ZONE_END[i]}")") $(_level_name "${ZONE_LEVEL[i]}") ${ZONE_TAG[i]:--} ${ZONE_SRC[i]}"
+      # Separate key: the ZONE_<n> field list is read positionally by its users.
+      if (( ZONE_LEVEL[i] == BSS_LVL_LOCKSCREEN )); then
+        echo "ZONE_${n}_FALLBACK=$(_zone_fallback "$i")"
+      fi
     done
     echo "ZONE_COUNT=${n}"
     echo "ALLOWANCE_TODAY=${ALLOWANCE_TODAY:-}"

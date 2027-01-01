@@ -130,15 +130,19 @@ be used. Per occurrence of the zone:
    `BSS_SLEEP_REGRACE` and the wake limit, and since the screen is locked
    before sleeping, a wake into the lock screen keeps the machine up.
 
-- **The lock screen tells you.** While a block is active, or starts within the
-  hour, `bin/sway-lock` shows a notice as the background (`bin/bedtime-lock-notice`
-  renders it from the status file): when the block ends, and whether unlocking
-  is disabled (gate) or ends in the fallback (no gate). It is fixed at lock
-  time; without a notice the lock screen looks as before.
-- **Suspending from the lock screen** needs no unlock: a short press on the
-  power button (logind `HandlePowerKey=suspend`, `setup/modules/50-power.sh`),
-  or `mod+Escape`, then `Shift+s` (bound `--locked`, `bin/sway-suspend`). A wake
-  lands on the lock screen again, and the zone carries on.
+- **The lock screen tells you.** `bin/sway-lock` uses a background rendered by
+  `bin/bedtime-lock-notice` from the status file. While a block is active, or
+  starts within the hour, it shows a notice: when the block ends, and whether
+  unlocking is disabled (gate) or ends in the fallback (no gate). On every lock
+  it also shows the `bedtime-status` output (bottom left) and the hotkeys that
+  work on the lock screen (bottom right). The image is fixed at lock time; the
+  status block shows that time. Layout: a 1920x1080 panel scaled to the output
+  and centred, so it fits any resolution from full HD up.
+- **Suspending or shutting down from the lock screen** needs no unlock: a short
+  press on the power button (logind `HandlePowerKey=suspend`,
+  `setup/modules/50-power.sh`), or `mod+Escape`, then `Shift+s` (suspend,
+  `bin/sway-suspend`) or `Shift+d` and `d` again (shut down); all bound
+  `--locked`. A wake lands on the lock screen again, and the zone carries on.
 - **Locked time is a break** for the usage limits, like before.
 - **Not covered:** streaming the desktop (e.g. Sunshine) streams the lock
   screen; see `docs/TODO.md`.
