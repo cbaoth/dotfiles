@@ -7,7 +7,9 @@
 # Connect to an Android device via ADB over Wi-Fi and launch scrcpy.
 
 declare -r DEFAULT_DEVICE_IP="10.0.23.20"
-declare -ra SEARCH_DIRS=("${HOME}/bin" "${HOME}" "/opt/bin" "/opt/scrcpy")
+# ~/.local/opt/scrcpy also provides the adb bundled with the scrcpy release
+declare -ra SEARCH_DIRS=("${HOME}/.local/bin" "${HOME}/.local/opt/scrcpy"
+  "${HOME}/bin" "${HOME}" "/opt/bin" "/opt/scrcpy")
 
 # Find a command in PATH or well-known fallback directories.
 # Sets the named variable to the resolved path, or exits with error.
@@ -34,6 +36,7 @@ resolve_cmd() {
   done
 
   printf "Error: %s not found in PATH or common locations.\n" "${cmd}" >&2
+  printf "Install scrcpy (includes adb): system-setup 43-scrcpy\n" >&2
   exit 1
 }
 
