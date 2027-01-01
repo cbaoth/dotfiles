@@ -39,6 +39,21 @@ DAY = datetime(2026, 12, 14)
 
 pytestmark = pytest.mark.skipif(os.geteuid() == 0, reason="test clock overrides are ignored as root")
 
+# Zones and limit levels the tests run against, pinned so that tuning the repo
+# config does not break them (test_repo_config_is_valid checks the real one).
+PINNED = """BSS_ZONES=(
+  "12:00 13:00 lockscreen"
+  "17:00 18:00 lockscreen"
+  "17:00 09:00 locked"
+  "19:00 07:00 nosudo   tag=sudo"
+  "21:00 07:00 nologin"
+  "22:00 07:00 suspend  tag=night"
+  "22:15 07:00 shutdown tag=night"
+)
+BSS_SESSION_LEVEL="suspend"
+BSS_DAILY_LEVEL="suspend"
+"""
+
 
 def epoch(hhmm: str, day_offset: int = 0) -> int:
     """Epoch seconds for HH:MM on the test day (+ day_offset days), local time."""
@@ -62,10 +77,11 @@ class Bedtime:
         (self.tmp / "common-account").write_text("account required pam_time.so\n")
         (self.tmp / "time.conf").write_text("# header\n")
         self.extra = ""
+        self.pinned = True  # False: the repo's own zones and limit levels
 
     @property
     def conf(self) -> Path:
-        """The repo config with test overrides (and self.extra) appended."""
+        """The repo config with test overrides, PINNED (unless off) and self.extra appended."""
         t = self.tmp
         path = t / "test.conf"
         path.write_text(
@@ -91,6 +107,7 @@ BSS_KILL_ROOT_SHELLS=list
 BSS_SESSION_MAX=120
 BSS_SESSION_BREAK=30
 BSS_DAILY_MAX=360
+{PINNED if self.pinned else ""}
 {self.extra}
 """
         )
@@ -181,6 +198,26 @@ def bt(tmp_path: Path) -> Bedtime:
 )
 def test_repo_zones_levels(bt: Bedtime, hhmm: str, expected: str) -> None:
     assert bt.level(epoch(hhmm)) == expected
+
+
+def test_repo_config_is_valid(bt: Bedtime) -> None:
+    """The real zones and limit levels load without a skipped line or problem."""
+    bt.pinned = False
+    code = '_allowance_load; _zones_load; printf "%s\\n" "${ZONE_PROBLEMS[@]}"; echo "count=${#ZONE_LEVEL[@]}"'
+    out = bt.lib(code, epoch("10:30"))
+    *problems, count = out.splitlines()
+    assert count != "count=0"
+    assert [line for line in problems if line] == []
+
+
+def test_lockscreen_break_level(bt: Bedtime) -> None:
+    bt.extra = 'BSS_SESSION_LEVEL="lockscreen"'
+    set_usage(bt, epoch("14:30"), session_min=119, day_min=0)
+    bt.lib(USAGE_TICK, epoch("14:31"), "a:0")
+    assert bt.level(epoch("14:40")) == "lockscreen"
+    out = bt.tick(epoch("14:40"), "a:0", BSS_TEST_LOCKED="1")
+    assert "is locked" in out
+    assert "Would execute" not in out  # locked break: the machine stays on
 
 
 def test_bad_zone_lines_are_skipped(bt: Bedtime) -> None:
