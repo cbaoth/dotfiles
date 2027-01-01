@@ -698,7 +698,7 @@ def test_lockscreen_zone_fallback_in_status(bt: Bedtime) -> None:
     text = (bt.tmp / "status").read_text()
     assert "_FALLBACK=shutdown\n" in text
     assert "_FALLBACK=suspend\n" in text
-    result = run_status(bt)
+    result = run_status(bt, "-a")  # -a: bedtime-status uses the real clock
     assert result.returncode == 0, result.stderr
     assert "22:00-07:00  lockscreen [night] (fallback: shutdown)" in result.stdout
     assert "12:00-13:00  lockscreen (fallback: suspend)" in result.stdout
