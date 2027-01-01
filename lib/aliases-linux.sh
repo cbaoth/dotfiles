@@ -378,6 +378,7 @@ if [[ -n "$(command -v snap 2>/dev/null)" ]]; then
   alias sni='sudo snap install'
   alias snu='sudo snap refresh'
   alias snr='sudo snap remove'
+  alias snr!='sudo snap remove --purge' # remove without keeping a snapshot of the app data
   ZSH_AUTO_REHASH_CMDS+=(sni snu)
   alias snl='snap list'
   alias snlg='snap list | grep -iE --color'
@@ -394,6 +395,20 @@ if [[ -n "$(command -v flatpak 2>/dev/null)" ]]; then
   alias fpi='flatpak install'
   alias fpu='flatpak update'
   alias fpr='flatpak uninstall'
+  # Uninstall incl. app data (~/.var/app/ID). Needs an app: without one,
+  # --delete-data deletes the data of every app that is no longer installed.
+  _fp_purge() {
+    local arg
+    for arg in "$@"; do
+      if [[ "${arg}" != -* ]]; then
+        flatpak uninstall --delete-data "$@"
+        return
+      fi
+    done
+    echo "Usage: fpr! [OPTION..] APP.." >&2
+    return 1
+  }
+  alias fpr!='_fp_purge'
   ZSH_AUTO_REHASH_CMDS+=(fpi fpu)
   alias fpl='flatpak list'
   alias fplg='flatpak list | grep -i --color'
