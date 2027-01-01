@@ -453,9 +453,10 @@ _screen_gate_state() {
 
 # {{{ = USAGE LIMITS (session break + daily cap) =============================
 # A usage counter driven by the 1-minute tick. The time between two ticks counts
-# as use unless the machine slept or rebooted in between (_marker_slept), or the screen was locked at both ticks: other idle time counts, and
-# a stopped timer cannot fake a break. Asleep and locked add up to one away
-# period (LOCK_SINCE); BSS_SESSION_BREAK minutes of it start a new session. The
+# as use unless the machine slept or rebooted in between (_marker_slept), or the
+# user was away at both ticks: screen locked, or nobody logged in at the machine
+# (_desk_unattended). Other idle time counts, and a stopped timer cannot fake a
+# break. Asleep and away add up to one away period (LOCK_SINCE); BSS_SESSION_BREAK minutes of it start a new session. The
 # counters become dynamic zones (src break / daily / limit) that _zones_load
 # appends, so PAM, root-shell kill, tamper protection and suspend follow them
 # like any configured zone. One state line, times in epoch seconds:
@@ -546,6 +547,30 @@ _locked_session() {
 
 # True if the user's screen is locked right now (see _locked_session).
 _screen_locked() { _locked_session >/dev/null; }
+
+# True if nobody is logged in at the machine itself, e.g. after a remote cold
+# boot: seat0 has no session at all (of any user), and every session of
+# BSS_USER_NAME is a remote, non-graphical one (ssh). Any local login counts as
+# attended, whatever it runs (TTY, any compositor, locked or not), and so does a
+# failed seat query: in doubt somebody is there.
+# Test stub: BSS_TEST_SEAT_SESSIONS (default: the active session; "fail" = query
+# failed).
+_desk_unattended() {
+  [[ -n "${BSS_USER_NAME:-}" ]] || return 1
+  local seat id type class remote
+  if _bss_test_env BSS_TEST_SESSIONS; then
+    seat="${BSS_TEST_SEAT_SESSIONS-${BSS_TEST_ACTIVE_SESSION:-}}"
+    [[ "$seat" != fail ]] || return 1
+  else
+    seat=$(loginctl show-seat seat0 -p Sessions --value 2>/dev/null) || return 1
+  fi
+  [[ -z "${seat//[[:space:]]/}" ]] || return 1
+  while read -r id type class remote; do
+    [[ "$class" == user* ]] || continue   # systemd --user manager, cron
+    [[ "$remote" == yes && "$type" != wayland && "$type" != x11 ]] || return 1
+  done < <(_user_sessions)
+  return 0
+}
 
 # Minute of the day (local time) of an epoch.
 _epoch_min() { local hm; printf -v hm '%(%H%M)T' "$1"; _hhmm_to_min "$hm"; }
@@ -645,11 +670,11 @@ _usage_tick() {
   _usage_load
   (( USAGE_SESSION_MAX > 0 || USAGE_DAILY_MAX > 0 )) || return 0
   local -ri now=$(_now_epoch)
-  local marker today locked=false slept=false
+  local marker today away=false slept=false
   marker=$(_suspend_marker); today=$(_allowance_today)
-  _screen_locked && locked=true
+  if _screen_locked || _desk_unattended; then away=true; fi
   _marker_slept "$USAGE_MARKER" "$marker" && slept=true
-  local -r marker today locked slept
+  local -r marker today away slept
 
   if [[ "$USAGE_DAY" != "$today" ]]; then
     USAGE_DAY=$today USAGE_DAY_USED=0 USAGE_DAILY_HIT=0
@@ -657,8 +682,8 @@ _usage_tick() {
   if (( USAGE_LAST > 0 )); then
     local -i gap=$(( now - USAGE_LAST ))
     (( gap < 0 )) && gap=0
-    if [[ "$slept" == false && "$locked" == true ]] && (( USAGE_LOCK_SINCE > 0 )); then
-      : # Locked at both ticks: away, not counted.
+    if [[ "$slept" == false && "$away" == true ]] && (( USAGE_LOCK_SINCE > 0 )); then
+      : # Away (locked or unattended) at both ticks: not counted.
     elif [[ "$slept" == false ]]; then
       # Awake since the last tick: all of it counts (the session is frozen
       # during a forced break and restarts when the break is over).
@@ -669,15 +694,15 @@ _usage_tick() {
       USAGE_SESSION_USED=0
     fi
   fi
-  # Away period: starts at the first tick that sees the lock, or at the last
-  # tick before a sleep the machine woke from into the lock screen.
-  if [[ "$locked" == true ]]; then
+  # Away period: starts at the first tick that sees the lock (or the empty desk),
+  # or at the last tick before a sleep or power-off that ended in one of them.
+  if [[ "$away" == true ]]; then
     if (( USAGE_LOCK_SINCE == 0 )); then
       USAGE_LOCK_SINCE=$now
       [[ "$slept" == true ]] && (( USAGE_LAST > 0 )) && USAGE_LOCK_SINCE=$USAGE_LAST
     fi
     if (( USAGE_BREAK_UNTIL == 0 && USAGE_SESSION_USED > 0 && now - USAGE_LOCK_SINCE >= USAGE_SESSION_BREAK * 60 )); then
-      _log_info "Away (locked/asleep) for $(( ( now - USAGE_LOCK_SINCE ) / 60 )) min: session counter reset."
+      _log_info "Away (locked/asleep/not logged in) for $(( ( now - USAGE_LOCK_SINCE ) / 60 )) min: session counter reset."
       USAGE_SESSION_USED=0
     fi
   else
@@ -821,8 +846,10 @@ _usage_status_lines() {
   echo "SESSION_USED=$(( USAGE_SESSION_USED / 60 ))"
   if (( USAGE_LOCK_SINCE > 0 )); then
     echo "LOCKED_SINCE=$(_format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_LOCK_SINCE")")")"
+    if _desk_unattended; then echo "AWAY_REASON=unattended"; else echo "AWAY_REASON=locked"; fi
   else
     echo "LOCKED_SINCE="
+    echo "AWAY_REASON="
   fi
   if (( USAGE_BREAK_UNTIL > $(_now_epoch) )); then
     echo "BREAK_UNTIL=$(_format_time "$(_min_to_hhmm "$(_epoch_min "$USAGE_BREAK_UNTIL")")")"

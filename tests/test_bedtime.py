@@ -510,6 +510,64 @@ def test_usage_sleep_and_lock_add_up(bt: Bedtime) -> None:
     assert usage_state(bt)[2] == "0"
 
 
+SSH_ONLY = {"BSS_TEST_ACTIVE_SESSION": "", "BSS_TEST_SESSIONS": "5:tty:user:yes 7:unspecified:manager:no"}
+
+
+@pytest.mark.parametrize(
+    ("seat", "sessions", "unattended"),
+    [
+        ("", "7:unspecified:manager:no", True),  # cold boot, only the lingering user manager
+        ("", "5:tty:user:yes 9:tty:background:no", True),  # ssh + cron
+        ("1", "1:wayland:user:no", False),
+        ("3", "3:tty:user:no", False),  # TTY login, no desktop
+        ("1", "7:unspecified:manager:no", False),  # another user at the seat
+        ("", "1:wayland:user:no", False),  # local session, not on the seat list
+        ("", "5:wayland:user:yes", False),  # remote desktop
+        ("", "5:tty:user:?", False),  # unknown: in doubt attended
+        ("fail", "7:unspecified:manager:no", False),  # logind not answering
+    ],
+)
+def test_desk_unattended(bt: Bedtime, seat: str, sessions: str, unattended: bool) -> None:
+    out = bt.lib(
+        "if _desk_unattended; then echo y; else echo n; fi",
+        epoch("14:30"),
+        BSS_TEST_SEAT_SESSIONS=seat,
+        BSS_TEST_SESSIONS=sessions,
+    )
+    assert out.strip() == ("y" if unattended else "n")
+
+
+@pytest.mark.parametrize(
+    ("seat", "rc", "unattended"),
+    [("", 0, True), ("17", 0, False), ("", 1, False)],  # as on motoko after a remote cold boot / login / no logind
+)
+def test_desk_unattended_reads_logind(bt: Bedtime, seat: str, rc: int, unattended: bool) -> None:
+    stub = bt.stub / "loginctl"
+    stub.write_text(f"""#!/bin/sh
+case "$1 $2" in
+  "show-seat seat0") echo "{seat}"; exit {rc} ;;
+  "list-sessions --no-legend") echo "12 1000 {USER} - 1 user - no -"; echo "13 1000 {USER} - 2 manager - no -" ;;
+  "show-session 12") printf 'Name={USER}\\nRemote=yes\\nType=tty\\nClass=user\\n' ;;
+  "show-session 13") printf 'Name={USER}\\nRemote=no\\nType=unspecified\\nClass=manager\\n' ;;
+esac
+""")
+    stub.chmod(0o755)
+    code = "if _desk_unattended; then echo y; else echo n; fi"
+    out = bt.lib(code, epoch("14:30"), BSS_TEST_SESSIONS="")  # empty: the real query
+    assert out.strip() == ("y" if unattended else "n")
+
+
+def test_usage_ssh_only_is_a_pause(bt: Bedtime) -> None:
+    set_usage(bt, epoch("14:30"), session_min=100, day_min=100)
+    bt.lib(USAGE_TICK, epoch("14:45"), "b:0", **SSH_ONLY)  # cold boot, 15 min off
+    assert usage_state(bt)[1:3] == ["6000", "6000"]
+    assert usage_state(bt)[8] == str(epoch("14:30"))
+    bt.lib(USAGE_TICK, epoch("15:00"), "b:0", **SSH_ONLY)  # off + unattended add up to the break
+    assert usage_state(bt)[1:3] == ["6000", "0"]
+    bt.lib(USAGE_TICK, epoch("15:01"), "b:0")  # local login: counts again
+    assert usage_state(bt)[1:3] == ["6060", "60"]
+
+
 def test_usage_day_rolls_at_day_reset(bt: Bedtime) -> None:
     set_usage(bt, epoch("04:58", 1), session_min=10, day_min=300)
     bt.lib(USAGE_TICK, epoch("05:01", 1), "a:0")
@@ -702,6 +760,27 @@ def test_lockscreen_zone_fallback_in_status(bt: Bedtime) -> None:
     assert result.returncode == 0, result.stderr
     assert "22:00-07:00  lockscreen [night] (fallback: shutdown)" in result.stdout
     assert "12:00-13:00  lockscreen (fallback: suspend)" in result.stdout
+
+
+def test_lockscreen_unattended_stays_up(bt: Bedtime) -> None:
+    bt.extra = NIGHT_LOCK  # night: fallback=shutdown
+    out = bt.tick(epoch("23:00"), **SSH_ONLY)
+    assert "nobody is logged in at this machine" in out
+    assert "would: loginctl terminate-session 5" in out  # ssh ends, as behind the lock screen
+    assert "terminate-session 7" not in out
+    assert "lock-session" not in out
+    assert "Would execute" not in out
+
+
+def test_lockscreen_login_after_unattended_falls_back(bt: Bedtime) -> None:
+    (bt.tmp / "lockscreen.state").write_text(f"{LOCK_WINDOW} established\n")
+    assert "Would execute" not in bt.tick(epoch("12:20"), **SSH_ONLY)
+    assert "Would execute: systemctl suspend -i" in bt.tick(epoch("12:21"))  # local, unlocked
+
+
+def test_unattended_does_not_lift_suspend_and_shutdown_zones(bt: Bedtime) -> None:
+    assert "Would execute: systemctl suspend -i" in bt.tick(epoch("22:05"), **SSH_ONLY)
+    assert "Would execute: systemctl poweroff" in bt.tick(epoch("22:20"), **SSH_ONLY)
 
 
 def test_lockscreen_zone_fallback_bad_options(bt: Bedtime) -> None:
@@ -913,6 +992,17 @@ def test_status_shows_usage(bt: Bedtime) -> None:
     out = run_status(bt).stdout
     assert "session: 1h00 used, 1h00 left (limit 2h00, then a 30m break)" in out
     assert "day:     1h30 used, 4h30 left (limit 6h00)" in out
+
+
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [(SSH_ONLY, "nobody logged in at the machine"), ({"BSS_TEST_LOCKED": "1"}, "screen locked")],
+)
+def test_status_shows_away(bt: Bedtime, extra: dict[str, str], reason: str) -> None:
+    bt.lib("_allowance_load; _usage_tick; _zones_load; _write_status", epoch("14:30"), **extra)
+    assert f"away:  since 14:30 ({reason}), not counted as use" in run_status(bt).stdout
+    bt.lib("_allowance_load; _usage_tick; _zones_load; _write_status", epoch("14:31"))
+    assert "away:" not in run_status(bt).stdout
 
 
 def test_status_shows_forced_break(bt: Bedtime) -> None:

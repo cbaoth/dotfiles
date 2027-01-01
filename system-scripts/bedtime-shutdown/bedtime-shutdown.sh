@@ -713,7 +713,8 @@ _run_sleep_sequence() {
 # Lockscreen sequence for zone IDX: lock the session once per occurrence of the
 # zone, keep it locked, and end every other session of the user. Unlocked
 # after that (or not lockable at all: no compositor, a TTY in front, the lock
-# hook missing) -> BSS_LOCKSCREEN_FALLBACK.
+# hook missing) -> BSS_LOCKSCREEN_FALLBACK. Nobody logged in at the machine is
+# as good as locked (_hold_unattended).
 _run_lockscreen_sequence() {
   local -ri idx=$1
   local id state session
@@ -734,6 +735,8 @@ _run_lockscreen_sequence() {
     return 0
   fi
 
+  if _desk_unattended; then _hold_unattended "$id" "$zone"; return 0; fi
+
   state=$(_lockscreen_state_get "$id")
   if [[ -n "$state" ]]; then
     _log_warn "Lockscreen ${zone}: session not locked (state: ${state})."
@@ -753,6 +756,8 @@ _run_lockscreen_sequence() {
   fi
 
   if ! session=$(_locked_session); then
+    # Logged out during the grace period.
+    if _desk_unattended; then _hold_unattended "$id" "$zone"; return 0; fi
     if ! session=$(_active_user_graphical_session); then
       _log_warn "Lockscreen ${zone}: no graphical session of ${BSS_USER_NAME} in front, nothing to lock."
       _lockscreen_fallback "$idx" "no lockable session."
@@ -775,6 +780,19 @@ _run_lockscreen_sequence() {
   _lockscreen_state_set "$id" established
   [[ -n "$session" ]] && _terminate_other_sessions "$session"
   return 0
+}
+
+# Lockscreen zone (window ID, text ZONE) with nobody logged in at the machine:
+# nothing to lock, so it stays on for its services. Remote sessions end as they
+# do behind the lock screen. The zone counts as established: a local session that
+# shows up later in the same zone must be locked, or it gets the fallback.
+_hold_unattended() {
+  local -r id=$1 zone=$2
+  [[ "$(_lockscreen_state_get "$id")" == established ]] || {
+    _log "Lockscreen ${zone}: nobody is logged in at this machine, nothing to lock."
+    _lockscreen_state_set "$id" established
+  }
+  _terminate_other_sessions ""
 }
 
 # Run the fallback of lockscreen zone IDX (its fallback=, else

@@ -129,6 +129,12 @@ be used. Per occurrence of the zone:
    reboot does not reset it. The suspend fallback uses the short
    `BSS_SLEEP_REGRACE` and the wake limit, and since the screen is locked
    before sleeping, a wake into the lock screen keeps the machine up.
+4. **Nobody there: stay up.** With nobody logged in at the machine itself (e.g.
+   woken and unlocked over ssh, no desktop yet) there is nothing to lock: no
+   fallback, services keep running, ssh sessions are ended as above. It means no
+   session of any user on seat0, and only remote, non-graphical sessions of
+   `BSS_USER_NAME`. Any local login ends this state, and if the login state
+   cannot be read, somebody is assumed to be there.
 
 - **The lock screen tells you.** `bin/sway-lock` uses a background rendered by
   `bin/bedtime-lock-notice` from the status file. While a block is active, or
@@ -186,17 +192,19 @@ BSS_WARN_BEFORE="10 3 1"     # notify N minutes before anything locks or suspend
 ```
 
 - **What counts:** all time between two ticks, idle time included. A pause is
-  time asleep or powered off and time behind the lock screen. Asleep: the boot
+  time asleep or powered off, time behind the lock screen, and time with nobody
+  logged in at the machine itself (ssh only, see *Lockscreen zones*, 4). Any
+  local login counts, with or without a desktop. Asleep: the boot
   id changed, or the slept time since boot (`CLOCK_BOOTTIME` minus
   `CLOCK_MONOTONIC`, read via `python3`) grew; without python3 the kernel's
   suspend counter decides, which can lag behind the first tick after a resume.
-  Locked: a gap between two ticks that both saw a `BSS_LOCK_SCREEN_EXE` process
-  (default `/usr/bin/swaylock`, matched by its `/proc` exe) of
-  `BSS_USER_NAME`, running in the session that is on screen (seat0's active
-  wayland session). A stopped timer is not a pause: the next tick counts the
-  whole gap.
-- **New session:** after the forced break, or after being away (asleep, off
-  and locked add up) for `BSS_SESSION_BREAK` minutes or more (a suspend or
+  The last two need two ticks in a row that both saw it. Locked: a
+  `BSS_LOCK_SCREEN_EXE` process (default `/usr/bin/swaylock`, matched by its
+  `/proc` exe) of `BSS_USER_NAME`, running in the session that is on screen
+  (seat0's active wayland session). A stopped timer is not a pause: the next
+  tick counts the whole gap.
+- **New session:** after the forced break, or after being away (asleep, off,
+  locked and not logged in add up) for `BSS_SESSION_BREAK` minutes or more (a suspend or
   lockscreen zone like the lunch break counts). A reboot alone keeps the session and a running
   break.
 - **Reached limits become zones** (`break`, `daily`, and `limit` for the

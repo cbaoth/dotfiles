@@ -141,6 +141,11 @@ else
   echo "  now:   ${LEVELS[now_level]}"
 fi
 [[ -n "$next_text" ]] && echo "  next:  $next_text"
+if [[ -n "${S[LOCKED_SINCE]:-}" ]]; then
+  away="screen locked"
+  [[ "${S[AWAY_REASON]:-}" == unattended ]] && away="nobody logged in at the machine"
+  echo "  away:  since ${S[LOCKED_SINCE]} (${away}), not counted as use"
+fi
 (( age > 5 )) && echo "  WARNING: snapshot is ${age} min old - is bedtime.timer running?"
 # Without the PAM gate, unlocking in a lockscreen zone works - and suspends.
 if [[ "$has_lockscreen" == true && "${S[SCREEN_GATE]:-}" == off ]]; then
