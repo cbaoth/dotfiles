@@ -14,11 +14,20 @@
 #
 # --unsupported-gpu only silences the Nvidia check of the validating process;
 # it changes nothing on other GPUs.
+#
+# The validating sway starts a backend and renderer before it reads the
+# config (sway 1.12). On motoko (Nvidia) that renderer fails ("Failed to
+# create renderer", EGL/Vulkan) and --validate exits 1 without having checked
+# a single line, so every reload was refused. VALIDATE_ENV runs it headless
+# with the pixman software renderer: no GPU, no input devices, and config
+# errors are still reported ("Error on line ...").
 
 set -o pipefail
 set -o nounset
 
 SCRIPT_FILE="$(basename "$0")"; declare -r SCRIPT_FILE
+
+declare -ra VALIDATE_ENV=(WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1)
 
 p_err() { printf '\033[31mERROR\033[0m: %s\n' "$*" >&2; }
 osd() {
@@ -51,7 +60,7 @@ main() {
 
   if [[ "${force}" != true ]]; then
     local out
-    if ! out="$(sway --validate --unsupported-gpu 2>&1)"; then
+    if ! out="$(env "${VALIDATE_ENV[@]}" sway --validate --unsupported-gpu 2>&1)"; then
       local errors
       errors="$(grep -F 'Error on line' <<< "${out}" | sed 's/^.*\] //' | head -n 8)"
       p_err "config invalid, not reloaded:"$'\n'"${errors:-${out}}"
