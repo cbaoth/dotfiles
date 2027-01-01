@@ -1,15 +1,58 @@
 ---
-title: Unattended upgrades — taming boot-time updates
+title: Unattended upgrades — boot-time updates, held GPU driver and kernel
 hosts: [motoko, saito]
 status: workaround
-tags: [apt, upgrades, systemd, boot]
-updated: 2026-11-08
+tags: [apt, upgrades, systemd, boot, nvidia, kernel]
+updated: 2027-01-01
+automated_by: setup/modules/06-unattended-upgrades.sh
 ---
 
 # Unattended upgrades
 
-**Not automated** — this is a preference, not a fact, and the right answer
-differs per machine.
+**Automated:** only the NVIDIA/kernel hold below (`system-setup
+06-unattended-upgrades`, desktops with an NVIDIA driver). Whether upgrades run
+at all stays manual: it is a preference, and the right answer differs per
+machine.
+
+## NVIDIA driver and kernel are held back (desktops)
+
+An NVIDIA update replaces the user-space libraries at once, but the old kernel
+module stays loaded until a reboot. Until then no new process can use the GPU
+(`Driver/library version mismatch`): CUDA fails, and so does starting sway.
+Motoko is rarely rebooted, so an unattended driver update on 2027-01-01 broke
+it unnoticed.
+
+`/etc/apt/apt.conf.d/51unattended-upgrades-hold-gpu` therefore adds these to
+`Unattended-Upgrade::Package-Blacklist`:
+
+- **NVIDIA packages**, the cause.
+- **Kernel packages**, because `linux-modules-nvidia-*` needs the matching driver
+  version. With only the driver held, a new kernel could arrive without its
+  NVIDIA module and boot without the GPU. A kernel does nothing before a reboot
+  anyway, so holding it costs little.
+
+Decisions:
+
+- **Blacklist, not `apt-mark hold`**: `pkgu` still upgrades everything.
+- **No forced upgrade after N days**: without a reboot it would cause exactly this
+  failure, and desktops cannot reboot unattended (LUKS). The login message
+  escalates instead.
+- **Cost**: NVIDIA driver security fixes wait for a manual `pkgu` and reboot.
+
+The startup message (`_cb_motd_*` in `home/.zshrc`) shows, in every interactive
+shell:
+
+| Message | Level |
+| ------- | ----- |
+| Loaded NVIDIA module differs from the installed libraries | red |
+| Held updates, with the days since first seen | yellow, red after 7 days |
+| Other pending security updates | red |
+| Reboot required | yellow, red after 3 days |
+
+The NVIDIA check is separate because the driver packages do not set
+`/run/reboot-required`. Held packages are found by applying the blacklist to a
+simulated upgrade, cached in `~/.cache/cb-motd/` until apt's state changes.
+Turn the alerts off with `CB_MOTD_ALERTS=0`.
 
 ## The problem
 

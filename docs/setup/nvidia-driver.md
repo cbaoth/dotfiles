@@ -3,7 +3,7 @@ title: NVIDIA driver and CUDA toolkit — where each comes from (motoko)
 hosts: [motoko]
 status: resolved
 tags: [nvidia, cuda, apt, pinning, kernel, steam]
-updated: 2026-10-28
+updated: 2027-01-01
 ---
 
 # NVIDIA driver and CUDA toolkit
@@ -15,7 +15,7 @@ Steady state since 2026-10-26 (Ubuntu 26.10). Why it is set up this way:
 
 | Part | Source | Packages |
 | ---- | ------ | -------- |
-| Driver + kernel modules | **Ubuntu archive** (`restricted`) | `nvidia-driver-615-open`, `linux-modules-nvidia-615-open-generic-hwe-26.04`, `libnvidia-gl-615:i386` |
+| Driver + kernel modules | **Ubuntu archive** (`restricted`) | `nvidia-driver-620-open`, `linux-modules-nvidia-620-open-generic-hwe-26.04`, `libnvidia-gl-620:i386` |
 | CUDA toolkit | **NVIDIA** `https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2604/x86_64/` | `cuda-toolkit-13-4` (+ 12.9, 13.2 still installed) |
 | Container toolkit | NVIDIA `nvidia.github.io/libnvidia-container` | `nvidia-container-toolkit` |
 
@@ -26,7 +26,7 @@ Steady state since 2026-10-26 (Ubuntu 26.10). Why it is set up this way:
   needs a driver of the right series at runtime (`nvidia-smi` shows the max
   CUDA version the driver supports); it does not depend on NVIDIA's driver
   packages.
-- **32-bit GL** (`libnvidia-gl-615:i386`) is what Steam / Proton need; it has
+- **32-bit GL** (`libnvidia-gl-620:i386`) is what Steam / Proton need; it has
   to match the driver version exactly, which is easiest when both come from
   the same archive.
 
@@ -90,10 +90,26 @@ apt-cache search --names-only "^linux-modules-nvidia-.*-open-$(uname -r)$"
 
 `ubuntu-drivers list` shows what Ubuntu recommends for the GPU.
 
+**Check for DKMS afterwards.** The upgrade from 615 to 620 (2026-12-09, through
+transitional packages in a `full-upgrade`) pulled in `nvidia-dkms-620-open` and
+`dkms`. The prebuilt modules satisfy the driver's dependency, so both were
+purged on 2027-01-01:
+
+```bash
+dpkg -l 'nvidia-dkms-*' dkms | grep ^ii      # expect no output
+apt-get -s purge nvidia-dkms-NNN-open dkms   # must remove only these two
+```
+
+Driver and kernel updates are held back from unattended-upgrades:
+[unattended-upgrades.md](unattended-upgrades.md).
+
 ## Known leftovers
 
 - `nvidia-settings` and `libxnvctrl0` are NVIDIA-repo 615.71.10 (Ubuntu has
   no `libxnvctrl0`; `conky-all`, `libhwloc-plugins` need it). Frozen by the pin.
+- The `615` packages still installed are empty transitional packages.
+- A fallback kernel has the NVIDIA module it was built with, so its GPU only
+  works if that version matches the installed libraries.
 - Older kernels (7.0.x) have no NVIDIA module — nouveau only.
 - CUDA toolkits 12.9 and 13.2 are still installed; remove with
   `apt purge 'cuda-*-12-9' 'cuda-*-13-2'` once nothing needs them.

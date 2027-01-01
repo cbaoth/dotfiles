@@ -995,7 +995,7 @@ command -v cb_devtools_completions > /dev/null && cb_devtools_completions
 
 # {{{ - MOTD -----------------------------------------------------------------
 # ~/.hushlogin silences the system MOTD (and sshd's "Last login"), so this is the
-# only login message. Routine facts are dimmed; only what needs acting on is
+# only startup message. Routine facts are dimmed; only what needs acting on is
 # colored: yellow = soon, bold red = now (docs/TODO.md §7).
 
 # _cb_motd_line LEVEL TEXT -- LEVEL is warn (yellow) or crit (bold red)
@@ -1007,10 +1007,84 @@ _cb_motd_line() {
   fi
 }
 
+# _cb_motd_apt_refresh CACHE SINCE -- simulate `pkgu` and write one line to CACHE:
+# TOTAL SECURITY HELD NAMES... (TOTAL is -1 if apt fails). HELD counts updates
+# that unattended-upgrades leaves to us by policy (its Package-Blacklist, see
+# docs/setup/unattended-upgrades.md); SECURITY excludes those. The mtime of SINCE
+# records when held updates were first seen; it is removed once there are none.
+_cb_motd_apt_refresh() {
+  local -r cache="$1" since="$2"
+  local sim="" hold_re="" result="-1 0 0"
+  local -a patterns=()
+  patterns=(${(f)"$(apt-config dump Unattended-Upgrade::Package-Blacklist 2>/dev/null \
+    | sed -nE 's/^[^ ]+:: "(.+)";$/\1/p')"})
+  hold_re="${(j:|:)patterns}"
+  if sim="$(LC_ALL=C apt-get -s full-upgrade 2>/dev/null)"; then
+    result="$(HOLD_RE="${hold_re}" awk '
+      BEGIN { re = ENVIRON["HOLD_RE"] }
+      $1 != "Inst" { next }
+      { total++ }
+      re != "" && $2 ~ ("^(" re ")") { held++; if (held <= 2) names = names " " $2; next }
+      /-security/ { sec++ }
+      END { printf "%d %d %d%s\n", total, sec, held, names }' <<< "${sim}")"
+  fi
+  mkdir -p "${cache:h}" && print -r -- "${result}" >| "${cache}.$$" && mv -f "${cache}.$$" "${cache}"
+  if (( ${${(z)result}[3]} > 0 )); then
+    [[ -e "${since}" ]] || : >| "${since}"
+  elif [[ "${result}" != -1* ]]; then
+    rm -f "${since}"
+  fi
+}
+
+_cb_motd_apt() {
+  local -r dir="${XDG_CACHE_HOME:-${HOME}/.cache}/cb-motd"
+  local -r cache="${dir}/apt" since="${dir}/apt-held-since"
+  local -i age_d=0 rest=0
+  local -a f=()
+  local src=""
+  command -v apt-get > /dev/null || return 0
+  # The simulation takes ~0.4 s: only rerun it when apt's own state changed
+  for src in /var/lib/dpkg/status /var/lib/apt/lists /etc/apt/apt.conf.d; do
+    if [[ ! -s "${cache}" || "${src}" -nt "${cache}" ]]; then
+      _cb_motd_apt_refresh "${cache}" "${since}"
+      break
+    fi
+  done
+  f=(${(z)"$(< "${cache}")"})
+  if (( f[1] < 0 )); then
+    _cb_motd_line warn "apt cannot compute updates: sudo apt-get check"
+    return 0
+  fi
+  # Security updates still pending although unattended-upgrades runs daily mean
+  # that something is stuck.
+  (( f[2] > 0 )) && _cb_motd_line crit "${f[2]} security update(s) pending: pkgu"
+  if (( f[3] > 0 )); then
+    [[ -e "${since}" ]] && age_d=$(( ($(date +%s) - $(stat -c %Y "${since}")) / 86400 ))
+    _cb_motd_line "$( (( age_d >= 7 )) && echo crit || echo warn )" \
+      "${f[3]} held update(s) for ${age_d} day(s) (${f[4,-1]}, ...): pkgu, then reboot"
+  fi
+  rest=$(( f[1] - f[2] - f[3] ))
+  (( rest > 0 )) && printf '%s\n' "$(cl::fx d)${rest} other update(s) pending: pkgu$(cl::fx r)"
+  return 0
+}
+
+# An NVIDIA driver update replaces the libraries at once, but the old module
+# stays loaded until a reboot. Until then no new process can use the GPU, and
+# the packages do not set /run/reboot-required.
+_cb_motd_nvidia() {
+  local loaded=""
+  local -a libs=()
+  [[ -r /sys/module/nvidia/version ]] || return 0
+  loaded="$(< /sys/module/nvidia/version)"
+  libs=(/usr/lib/*-linux-gnu/libnvidia-ml.so.<->.*(N:t))
+  (( ${#libs} > 0 && ! ${libs[(Ie)libnvidia-ml.so.${loaded}]} )) \
+    && _cb_motd_line crit "NVIDIA mismatch: module ${loaded}, libraries ${libs[1]#libnvidia-ml.so.}: GPU unusable, REBOOT"
+  return 0
+}
+
 _cb_motd_alerts() {
-  local -i age_d=0 n=0
+  local -i age_d=0
   local text=""
-  local -r cache=/var/lib/update-notifier/updates-available
   # Pending reboot (kernel, libc, ...): red once it has waited 3 days
   if [[ -e /run/reboot-required ]]; then
     age_d=$(( ($(date +%s) - $(stat -c %Y /run/reboot-required)) / 86400 ))
@@ -1018,33 +1092,33 @@ _cb_motd_alerts() {
     _cb_motd_line "$( (( age_d >= 3 )) && echo crit || echo warn )" \
       "REBOOT REQUIRED for ${age_d} day(s)${text:+ (${text})}"
   fi
+  _cb_motd_nvidia
   text="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | head -n 4 | paste -sd ' ')"
   [[ -n "${text}" ]] && _cb_motd_line warn "failed units: ${text}"
   text="$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | head -n 4 | paste -sd ' ')"
   [[ -n "${text}" ]] && _cb_motd_line warn "failed user units: ${text}"
-  # Security updates still pending although unattended-upgrades runs daily mean
-  # something is held back. The count is apt's cached MOTD value and may lag.
-  n="$(grep -oE '^[0-9]+ of these updates? (is|are) (a )?(standard )?security' "${cache}" 2>/dev/null \
-    | grep -oE '^[0-9]+' | head -n 1)"
-  (( n > 0 )) && _cb_motd_line crit "${n} security update(s) pending: pkgu"
+  _cb_motd_apt
   [[ -s "/var/mail/${USER}" ]] && _cb_motd_line warn "local mail in /var/mail/${USER}"
-  n="$(grep -oE '^[0-9]+ updates? can be applied' "${cache}" 2>/dev/null | grep -oE '^[0-9]+' | head -n 1)"
-  (( n > 0 )) && printf '%s\n' "$(cl::fx d)${n} update(s) pending (cached count): pkgu$(cl::fx r)"
   return 0
 }
 
-# Print MOTD messages only for top-level shells (no sub-shells, su, tmux, etc.)
+# Greeting: top-level shells only (no sub-shells, su, tmux, etc.)
+# IS_DOCKER is always set (true|false, ~/.common_env): compare, don't test for empty
 if (( SHLVL == 1 )); then
   # Print welcome message for login shells (includes ssh sessions) or docker containers
-  if [[ -o login ]] || [[ -n "${IS_DOCKER:-}" ]]; then
+  if [[ -o login || "${IS_DOCKER:-false}" == true ]]; then
     printf "%s\n" "$(cl::fx d)Welcome to $(hostname) running $(uname -srm)$(cl::fx r)"
   fi
   printf "%s\n" "$(cl::fx d)Time: $(date '+%a %Y-%m-%d %T'), Uptime: $(uptime -p) since $(uptime -s)$(cl::fx r)"
-  [[ -o login ]] && [[ -z "${IS_DOCKER:-}" ]] && _cb_motd_alerts
   # defined in ~/.zsh.d/zshrc-linux_wsl.zsh (WSL only)
   (( $+functions[cb_wsl_update_check] )) && cb_wsl_update_check
 fi
-unfunction _cb_motd_line _cb_motd_alerts
+# Alerts: every interactive shell on a terminal, tmux and sway terminals
+# included, because login shells are rare. Opt out: CB_MOTD_ALERTS=0.
+if [[ -t 1 && "${CB_MOTD_ALERTS:-1}" == 1 && "${IS_DOCKER:-false}" != true ]]; then
+  _cb_motd_alerts
+fi
+unfunction _cb_motd_line _cb_motd_apt_refresh _cb_motd_apt _cb_motd_nvidia _cb_motd_alerts
 # }}} - MOTD -----------------------------------------------------------------
 
 # opt-in per host via CB_TMUX_AUTOATTACH (see ~/.common_rc); keep this last

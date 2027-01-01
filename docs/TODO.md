@@ -875,6 +875,9 @@ Build order:
       `apt list --upgradable`; the per-ecosystem cache will replace it.
       On saito and the vserver `/run/reboot-required` is empty, which is why
       the stock MOTD never showed the restart notice there.
+      Fixed 2027-01-01: the alerts never ran (`IS_DOCKER` is set to `false`, not
+      empty). They now show in every interactive shell, count apt updates live
+      and report held updates and an NVIDIA module/library mismatch.
 - [ ] [M] Reboots: automatic on the vserver (no LUKS, containers restart
       themselves), report only on saito and the desktops (LUKS needs a person).
 - [ ] [M] ntfy only for security, severe or urgent topics. Done 2026-11-16:
